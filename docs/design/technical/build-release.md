@@ -1,0 +1,73 @@
+# 构建、测试、打包与发布流程（已实现）
+
+## 1. 工具链
+
+- Rust stable（本机 rustc/cargo 1.100.1，x86_64-pc-windows-msvc；`Cargo.toml` 声明 rust-version 1.85；`Cargo.lock` 固定依赖）。
+- 主要依赖：eframe 0.31.1（glow）、egui_plot 0.31.0、tray-icon 0.24.2、windows-sys 0.59.0（Win32 DLL/注册表/线程/窗口/控制台/WinTrust）、winreg 0.52.0、serde/serde_json、sha2 0.10.8、ureq 2.12.1（rustls `tls` + `json`）、sysinfo 0.33.1（`system`+`component`）、png 0.17.14（应用内截图编码）；build-dependency：winresource 0.1.19。
+- 图标工具独立工程 `tools/icon-gen`（resvg 0.45.1 + tiny-skia 0.11.4 + png 0.17.14）；不进入主程序发布依赖。
+- NSIS 3.13（本机经 Chocolatey 安装到 `C:\Program Files (x86)\NSIS`；脚本自动探测 PATH/NSIS_DIR/默认安装位置）。NSIS 脚本必须保留 UTF-8 BOM（本仓库文件已带）。
+- 构建配置：release `opt-level="s"`, `lto="thin"`, `codegen-units=1`, `strip=true`（**未**设 panic=abort，以便 worker/UI 的 catch_unwind 安全恢复）；dev `opt-level=1`，依赖 `opt-level=2`。
+
+## 2. 脚本
+
+- `scripts/check.ps1`：读取 Cargo.toml 的 SemVer 版本并检查 `docs/releases/vX.Y.Z/README.md` 存在 → `cargo run --manifest-path tools/icon-gen/Cargo.toml -- --check`（生成物与 SVG 一致性）→ `cargo fmt --check` → `cargo clippy --lib --bins --locked -- -D warnings` → `cargo test --locked` → 扫描工作区中典型 token/私钥模式（排除 .git/target/dist/.tmp/二进制等）→ 打印 git 变更数量。全部通过才继续。
+- `scripts/build.ps1 [-SkipTests]`：调用 check（或只检查图标）→ `cargo build --release --locked --bin Fan-Control` → 复制 `target/release/Fan-Control.exe` 到 `dist/Fan-Control.exe` → 调 `makensis /DVERSION=<ver> installer/Fan-Control.nsi` → 生成 `dist/SHA256SUMS.txt`（`<sha256小写>  <filename>` 两行：绿色版 exe 与安装包）→ 复制 `docs/releases/vX.Y.Z/README.md` 到 `dist/RELEASE_NOTES-vX.Y.Z.md` → 打印产物大小与校验和。可重复执行，幂等覆盖 dist。
+- `scripts/release.ps1`：**默认仅预检构建（无 -Publish）**：校验版本/发布说明、运行 build.ps1，打印“Nothing was published”。只有显式 `-Publish` 才：要求工作区干净、分支 main、本地 HEAD == origin/main、tag/Release 尚不存在 → build.ps1 → 创建注释标签 `vX.Y.Z` 并推送 → 用现有 git credential（仅在内存中读取，绝不打印/写文件）调 GitHub REST API 创建正式 Release（body 取 `docs/releases/vX.Y.Z/README.md`）→ 上传安装包/绿色 exe/SHA256SUMS.txt/RELEASE_NOTES → 查询 Release 校验 tag/非 draft/资产名与大小。发布失败保留本地标签与真实进度。**本次开发未运行 -Publish，也未创建 tag 或 Release。**
+- `.github/workflows/ci.yml`：push main、PR、手动触发；windows-latest；checkout、rust stable+rustfmt+clippy、`choco install nsis`、图标 check、fmt、clippy `-D warnings`、test、`./scripts/build.ps1 -SkipTests`、上传 dist artifact。
+- `.github/workflows/release.yml`：仅 push tag `v*`；校验 tag == Cargo.toml version 且 `docs/releases/<tag>/README.md` 存在；`./scripts/build.ps1` 全量检查/构建；`gh release create <tag> <4 assets> --title ... --notes-file ... --verify-tag`；`gh release view` 校验非 draft/prerelease 且四个资产存在。**触发此工作流即正式发布，需独立授权。**
+- 未在 GitHub Actions 上实际运行工作流（业务代码尚未获准提交/推送）；脚本已在本机以等价命令完整执行验证。
+
+## 3. 本机最终构建结果（2026-12-18，scripts/build.ps1 通过）
+
+- 检查：图标一致性 OK；`cargo fmt --check` OK；`cargo clippy --lib --bins --locked -- -D warnings` 0 警告；`cargo test --locked` 69 个单元测试通过（另有 0 个 doc test）；敏感模式扫描无命中。
+- 产物（`dist/`）：
+
+| 文件 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control.exe` | 6,592,512 | `a5a73cc735e50b97f239d93878625bb9f4013a9db89368d3f097f769a28d571b` |
+| `Fan-Control-Setup-0.1.0.exe` | 2,680,119 | `f79bd3ac895ad66b4a688c9208e56f40757f171423f2d1184c6fbe84c269cf99` |
+| `SHA256SUMS.txt` | 176 | — |
+| `RELEASE_NOTES-v0.1.0.md` | 5,253 | — |
+
+- 安装包（NSIS LZMA 压缩）约为绿色 exe 的 40.7%；exe 未做 UPX 等额外压缩。安装包与 exe 均未数字签名。
+
+## 4. 性能与功能实测（release 构建，HASEE N960SC / i5-10400 / 48GB / Win10 19045，2026-12-18）
+
+| 项目 | 方法 | 结果 |
+| --- | --- | --- |
+| 冷启动 | `Start-Process dist/Fan-Control.exe` 起表，每 25ms 检查 `MainWindowHandle != 0`，3 次 | 286ms / 173ms / 187ms，中位 187ms（亮色主题、有托盘、含 worker 初始化/恢复固件自动） |
+| 主界面内存 | 启动 2 秒后 `Get-Process` WorkingSet / Private | WS 111.1–121.5 MB；Private 139.9–155.3 MB |
+| 主界面 CPU | 可见状态 10 秒 `Process.CPU` 差 / 10 | 3.75% 单核（含 eframe 可见状态约 5fps 重绘 + 1Hz 遥测） |
+| 托盘后台内存 | 静默启动、窗口隐藏 5 秒后 | WS 111.3 MB；Private 141.4 MB（与可见状态相当，OpenGL 上下文未释放） |
+| 托盘后台 CPU | 隐藏并处于 Auto/Protect（固件归属）15 秒 CPU 差 / 15 | **0.94% 单核**（自适应轮询 3s + 无 UI 重绘；优化前 debug 约 2.8%） |
+| 静默启动 | `silent_start=true` 普通启动；EnumWindows + IsWindowVisible | 主窗口 `Fan-Control` 存在但 visible=False；进程存活；托盘图标可见；点击托盘后 visible=True 并正常显示 |
+| 自启动 | 真实点击设置开关→查 HKCU Run→再点击关闭 | 开启：`Run\Fan-Control = "…\Fan-Control.exe"`、settings.auto_start=true；关闭：值删除、auto_start=false |
+| 安全退出 | 可见窗口 WM_CLOSE；隐藏窗口信号事件；安装/升级/卸载触发 | 进程退出后 `--probe` 正常，恢复自动；升级 2.1s 完成且设置保留；卸载清理干净；退出失败模态路径未真机复现（引擎单测覆盖） |
+
+注：以上为单机一次测量，不含统计置信区间；未测试低端 CPU/集成显卡、4K/高 DPI、多显示器、多用户会话等环境。内存数字包含系统字体（msyh.ttc 约 19MB）加载与 OpenGL 驱动；未做内存剖析优化。
+
+## 5. 构建/测试边界与剩余风险
+
+- 真机（HASEE N960SC）验证：CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；0x69 恢复自动并读回；运行中安全退出（事件/安装器路径）；托盘左键显示、收起到托盘隐藏；开机自启动注册表；静默启动隐藏；安装/升级/卸载；应用内“检测更新”在真实 GitHub API 上的 `NoRelease` 响应。
+- **未真机验证**：低于 100% 的风扇降速写入（高温保护期间禁止降速；由状态机测试与编码往返测试覆盖）；真实 FnKey 抢写/睡眠恢复/恢复失败；非 Clevo 适配器硬件写入（架构上未提供）；真实发布→应用内检测到新版本→下载→校验→安装向导完整链路（Release 未授权发布；下载/校验由本地夹具测试覆盖）；托盘右键菜单项与系统关机路径；UAC 以标准用户交互流程；GitHub Actions 云端运行。
+- 代码签名证书未提供：EXE/安装程序未签名；应用内更新只接受官方来源 + 同 Release SHA-256 + 大小 + 无无效 Authenticode 签名，并在 UI 明确“未签名”。
+- 未执行：业务代码 git 提交/推送、标签、GitHub Release 发布（均需独立授权）。当前所有业务变更仅保存在本地工作区。
+
+## 6. 源码行数与职责例外（2026-12-18 实测）
+
+`Get-Content | Measure-Object -Line` 统计（含注释/空行）超过 300 行的源码及处理：
+
+| 文件 | 行数 | 评估与处理 |
+| --- | ---: | --- |
+| `src/safety/engine.rs` | 914 | **例外保留**：单一 `Engine` 状态机的数据所有权、初始化、各阶段 refresh、写入/读回与恢复逻辑高度耦合；拆分 impl 到多个文件会把同一状态转换的表读写分散，增加安全审查与出错风险；该模块由 30 个确定性测试和 69 项总测试覆盖。属“逻辑内聚性确需例外”。 |
+| `src/app/mod.rs` | 860 | **例外保留**：eframe 应用外壳需要同时持有 `App` 全部字段（worker、托盘信号、退出屏蔽、主题、更新 UI）；头部/底部/模态/退出事件监视与窗口生命周期同一所有权；拆出需要大量跨模块访问与样板，收益低于风险。 |
+| `src/app/dashboard.rs` | 653 | **例外保留**：仪表盘各卡片、模式栏、警示条与自绘仪表共享 `App`/`RuntimeSnapshot` 布局上下文；按页面职责内聚于单文件，视觉/交互改动一处完成。 |
+| `src/app/settings_page.rs` | 627 | **例外保留**：设置页所有分区共享同一 `settings_message`/`update` 状态与保存调用；拆分会把同一设置表单的读写逻辑分离，增加漏同步风险。 |
+| `src/safety/actions.rs` | 610 | **例外保留**：所有用户动作/回退/重试/退出屏障共享 `write_all_and_verify` 与回退语义；集中保证安全契约一致。 |
+| `src/worker.rs` | 500 | 401–500 区间评估后保留：命令循环、快照、监控与退出协议属于同一后台线程所有权模型。 |
+| `src/app/theme.rs` | 424 | 401–500 区间评估后保留：两套调色板+所有语义色访问器+字体/Visuals 装配为单一主题职责。 |
+| `src/settings.rs` | 407 | 401–500 区间评估后保留：配置结构、原子存储、语言/自启动注册表与测试同属持久化职责。 |
+| `src/app/curve_view.rs` | 387 | 401–500 以下，保留。 |
+| `src/update/tests.rs`（337）、`src/update/mod.rs`（324）等 | 301–400 | 评估后保留：更新协议/错误与测试夹具各自内聚。 |
+
+其他未列文件均 ≤300 行。以上例外在验收时重新评估；不因行数做机械切割，保持行为与调用清晰。构建脚本不设固定行数硬门槛（遵循规则的推荐/评估/例外说明机制）。

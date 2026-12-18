@@ -1,0 +1,3 @@
+# 代码详细索引 — `installer/`
+
+- `installer/Fan-Control.nsi` — NSIS 3.x Unicode 安装/卸载脚本（文件以 UTF-8 BOM 保存，勿去掉 BOM）：`/DVERSION` 参数；MUI2 语言对话框（SimpChinese 默认/English，`MUI_LANGDLL_ALWAYSSHOW` + 注册表记忆）、自定义目录页（固定盘枚举/默认 D 盘优先回退 C/盘符下拉仅 C:、D: 等/浏览/空间显示/目录创建/旧 InstallDir 沿用）、InstFiles、Finish（默认勾选“启动 Fan-Control”）；`CloseRunningApp` 通过命名事件 `Local\Fan-Control.RequestExit` + WM_CLOSE + 15s 轮询，超时 Abort 不强杀；写入 exe/Uninstall.exe/快捷方式/卸载注册表/安装注册表/首次启动语言；`un.CloseRunningApp` 后删除程序文件、快捷方式、卸载与注册表项并保留 `%APPDATA%\Fan-Control` 用户设置。高影响：安装/升级/卸载、注册表、快捷方式、安全退出。关联 FLOW_ID：INST_INSTALL_001、INST_UPGRADE_002、INST_UNINSTALL_003、SYS_EXIT_EVENT_008。

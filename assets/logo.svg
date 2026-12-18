@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Fan-Control">
+  <title>Fan-Control 风扇控制</title>
+  <desc>原创品牌标识：深海蓝圆角徽章中的五叶散热涡轮，外圈青色气环与琥珀色温度弧共同表达“风”与“热”。</desc>
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#071A22"/>
+      <stop offset="0.55" stop-color="#0B2733"/>
+      <stop offset="1" stop-color="#103D4C"/>
+    </linearGradient>
+    <linearGradient id="blade" x1="0.08" y1="0.05" x2="0.92" y2="1">
+      <stop offset="0" stop-color="#D7FCFF"/>
+      <stop offset="0.30" stop-color="#63E7F6"/>
+      <stop offset="0.64" stop-color="#19A9C3"/>
+      <stop offset="1" stop-color="#075C74"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="42" y1="70" x2="212" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3BD9EE"/>
+      <stop offset="0.6" stop-color="#1B9DB7"/>
+      <stop offset="1" stop-color="#0D6579"/>
+    </linearGradient>
+    <linearGradient id="heat" x1="150" y1="120" x2="224" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD88A"/>
+      <stop offset="0.55" stop-color="#F6B23F"/>
+      <stop offset="1" stop-color="#E97A2E"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.45" r="0.55">
+      <stop offset="0" stop-color="#37D8EC" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#37D8EC" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+  </defs>
+
+  <!-- 徽章底 -->
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#bg)"/>
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#halo)"/>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#6BE8F5" stroke-opacity="0.20" stroke-width="2"/>
+
+  <!-- 外圈气环：上方青色弧 + 右下方琥珀温度弧 -->
+  <circle cx="128" cy="128" r="96" fill="none" stroke="#0E3D4B" stroke-width="9"/>
+  <path d="M 128 32 A 96 96 0 0 1 221.1 143" fill="none" stroke="url(#ring)" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 217.3 158.8 A 96 96 0 0 1 88 216.2" fill="none" stroke="url(#heat)" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="128" cy="32" r="4.5" fill="#BDF8FF"/>
+
+  <!-- 五叶涡轮（以中心旋转复制的原创曲线叶片） -->
+  <g transform="translate(128 128)">
+    <g id="blade-shape">
+      <path d="M 4 -25 C 24 -38 64 -58 70 -88 C 74 -108 58 -118 44 -108 C 22 -92 18 -58 2 -30 Z" fill="url(#blade)"/>
+    </g>
+    <use href="#blade-shape" transform="rotate(72)"/>
+    <use href="#blade-shape" transform="rotate(144)"/>
+    <use href="#blade-shape" transform="rotate(216)"/>
+    <use href="#blade-shape" transform="rotate(288)"/>
+
+    <!-- 中心轮毂 -->
+    <circle r="24" fill="#071A22" stroke="#52DFF1" stroke-width="5"/>
+    <circle r="15" fill="#0E3542"/>
+    <circle r="7.5" fill="url(#heat)"/>
+    <circle r="2.6" cx="-2.5" cy="-2.5" fill="#FFE7B5"/>
+  </g>
+
+  <!-- 热流提示：两道细微的气流线 -->
+  <g fill="none" stroke="#76E9F5" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round">
+    <path d="M 56 66 C 64 58 76 56 88 58"/>
+    <path d="M 168 66 C 180 64 190 66 198 74"/>
+  </g>
+</svg>

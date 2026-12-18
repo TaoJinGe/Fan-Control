@@ -1,0 +1,12 @@
+[package]
+name = "fan-control-icon-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+resvg = { version = "=0.45.1", default-features = false }
+tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
+png = "=0.17.14"

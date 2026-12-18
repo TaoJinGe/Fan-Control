@@ -1,0 +1,61 @@
+# 功能地图 — installer（安装、升级、卸载、构建发布）
+
+FLOW_ID：INST_INSTALL_001
+功能名称：NSIS 四步图形安装向导（语言→位置→安装→完成）
+入口：运行 `Fan-Control-Setup-0.1.0.exe`
+触发点：`.onInit`（语言对话框/驱动枚举/默认路径）→ 自定义目录页 → Section Install → Finish 页
+客户端文件：`installer/Fan-Control.nsi`、`assets/generated/fan-control.ico`、`src/settings.rs`（Language 读取）、`src/app/theme.rs`/`i18n.rs`（首次启动语言）
+客户端函数或事件：`MUI_LANGDLL_DISPLAY`、`DirectoryPageCreate/Leave`、`DriveChanged`、`BrowsePath`、`CloseRunningApp`、`Section Install`、`MUI_FINISHPAGE_RUN`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：写 `$INSTDIR\Fan-Control.exe`、`Uninstall.exe`、开始菜单/桌面快捷方式、`HKLM\Software\Fan-Control`、卸载注册表、`HKCU\Software\Fan-Control\{InstallDir,InstallerLanguage,Language}`；不触碰 `%APPDATA%\Fan-Control`
+状态变化：语言默认简体中文（无保存语言时 $LANGUAGE 2052）；目录默认 D: 优先→否则 C:→否则首个固定盘，固定 `\Program Files (x86)\Fan-Control`；下拉仅 C:/D:/...（5 个固定盘）；安装开始先安全关闭运行实例；完成页默认勾选启动，点击完成按勾选启动或仅关闭
+关联功能：INST_UPGRADE_002、SYS_EXIT_EVENT_008、SAFE_SHUTDOWN_008、HW_PROBE_001
+风险等级：高（系统安装/注册表/快捷方式）
+验证方式：NSIS 3.13 编译通过；静默安装到临时目录；GUI 真机安装默认 D 盘：语言对话框截图（默认“中文(简体)”）、目录页 Edit 文本 `D:\Program Files (x86)\Fan-Control`、ComboBox `D:` 且 CB_GETCOUNT=5、Finish 页复选框 `BM_GETCHECK=1`、点击完成启动安装后的 exe；随后静默升级/卸载通过
+状态：已实现，已真机验证（静默 + GUI 默认路径）
+
+FLOW_ID：INST_UPGRADE_002
+功能名称：覆盖升级（沿用旧目录、保留设置、运行中安全退出）
+入口：再次运行安装程序（GUI 或 `/S`）
+触发点：`.onInit` 读取 `HKLM\Software\Fan-Control\InstallDir` / `InstallDirRegKey`；Section Install 先 `CloseRunningApp`
+客户端文件：`installer/Fan-Control.nsi`、`src/app/mod.rs`（退出事件）、`src/safety/actions.rs`（shutdown）
+客户端函数或事件：`CloseRunningApp`（CreateEventW/SetEvent `Local\Fan-Control.RequestExit` + FindWindow/SendMessage WM_CLOSE + 轮询 30×500ms；超时 Abort）、`Engine::shutdown`、`attempt_exit`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：保留原 `$INSTDIR`（即使非默认盘）；覆盖程序文件/卸载器/快捷方式/注册表版本；保留 `%APPDATA%\Fan-Control\settings.json` 与用户曲线；不 taskkill
+状态变化：检测旧 InstallDir→继续在该目录安装；运行中实例收到事件/WM_CLOSE→恢复固件自动并读回→关闭窗口→安装器继续；15 秒未退出→提示并中止安装；升级后可启动新 exe
+关联功能：INST_INSTALL_001、SYS_EXIT_EVENT_008、SAFE_SHUTDOWN_008、UI_CLOSE_005
+风险等级：高（升级期间硬件控制状态）
+验证方式：真机临时路径静默升级运行中实例：安装器 2.1 秒退出 0，应用进程退出，settings.json 哈希不变，InstallDir 仍为旧目录；真机默认 GUI 安装后对运行中实例 `/S` 升级成功；未验证超时中止提示模态（代码路径，未真机触发）
+状态：已实现，已真机验证（运行中升级）
+
+FLOW_ID：INST_UNINSTALL_003
+功能名称：标准 Windows 卸载（先安全关闭、清理自有文件/注册表、保留用户设置）
+入口：设置→应用→卸载；开始菜单卸载快捷方式；`Uninstall.exe /S`
+触发点：`un.onInit`（MUI_UNGETLANGUAGE）→ 确认页 → Section Uninstall → `un.CloseRunningApp`
+客户端文件：`installer/Fan-Control.nsi`
+客户端函数或事件：`un.CloseRunningApp`、`Section Uninstall`、`RMDir`、`DeleteRegKey/DeleteRegValue`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：删除 `$INSTDIR\Fan-Control.exe`、`Uninstall.exe`（`RMDir` 仅空目录）；开始菜单文件夹/桌面快捷方式；`HKCU\...\Run\Fan-Control`；`HKCU\Software\Fan-Control`、`HKLM\...\Uninstall\Fan-Control`、`HKLM\Software\Fan-Control`；保留 `%APPDATA%\Fan-Control`
+状态变化：运行中实例先安全退出（同 INST_UPGRADE_002，超时 Abort 不强杀）→清理；卸载完成后再安装为全新安装
+关联功能：INST_UPGRADE_002、SYS_EXIT_EVENT_008、SAFE_SHUTDOWN_008
+风险等级：中（用户数据删除边界）
+验证方式：真机临时路径卸载运行中实例：退出码 0、进程退出、安装目录/快捷方式/卸载与 HKLM/HKCU 键删除、settings.json 仍存在；默认路径安装后 `/S` 卸载同样清理；GUI 卸载确认页未单独截图但使用标准 MUI 页面
+状态：已实现，已真机验证（静默卸载 + 运行中）
+
+FLOW_ID：INST_BUILD_004
+功能名称：可重复构建、测试、打包与发布流程
+入口：`scripts/build.ps1`、`scripts/check.ps1`、`scripts/release.ps1`；GitHub Actions `ci.yml`/`release.yml`；`tools/icon-gen --check`
+触发点：手动本地运行 / push 分支 / PR / 手动 CI / 推 tag vX.Y.Z（最后一项需授权）
+客户端文件：`scripts/build.ps1`、`scripts/check.ps1`、`scripts/release.ps1`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`tools/icon-gen/src/main.rs`、`Cargo.toml`、`build.rs`
+客户端函数或事件：`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --locked`、`cargo build --release --locked`、`makensis /DVERSION=<ver> installer/Fan-Control.nsi`、`Get-FileHash`、`gh release create`
+API/服务端入口：`https://api.github.com/repos/TaoJinGe/Fan-Control/releases`（仅 release.ps1 -Publish 或 tag 工作流）
+服务端核心文件：不适用
+数据影响：`target/release/Fan-Control.exe`→`dist/Fan-Control.exe`；`dist/Fan-Control-Setup-0.1.0.exe`；`dist/SHA256SUMS.txt`（exe+setup 哈希）；`dist/RELEASE_NOTES-v0.1.0.md`；tag/Release 仅在显式授权时创建
+状态变化：check 失败即停止→不打包；构建成功→sha256 清单；release.ps1 无 `-Publish` 仅预检不发布；`-Publish` 要求干净 main==origin/main、tag 不存在，成功后上传4资产并校验远程
+关联功能：UPD_CHECK_001、UPD_DOWNLOAD_002、INST_INSTALL_001
+风险等级：高（发布动作不可逆；工作流有 contents:write）
+验证方式：本机 `powershell -File scripts/build.ps1` 全量通过（icon check、fmt、clippy 0 警告、69 tests、token 扫描无命中、release 构建、makensis、SHA256SUMS）；`release.ps1` 未运行（避免未经授权发布）；GitHub Actions 工作流未实际运行（未推送）；产物 SHA-256 记录于 build-release.md
+状态：已实现，本地全量构建打包已验证；CI/发布未运行（未授权）

@@ -1,0 +1,151 @@
+# 功能地图 — desktop（界面、设置与系统集成）
+
+FLOW_ID：UI_DASH_001
+功能名称：仪表盘与实时趋势显示
+入口：主窗口默认“监控”页；托盘显示/切回监控
+触发点：`App::update`（可见时 200ms 请求重绘）→ `dashboard::show`/`charts::show`
+客户端文件：`src/app/dashboard.rs`、`src/app/charts.rs`、`src/app/mod.rs`、`src/worker.rs`
+客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`charts::show`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：只读 `RuntimeSnapshot`（safety/channels/history/memory/gpu）；滑块预览写内存 `App.manual_targets`
+状态变化：显示温度/占空比/RPM/保护/曲线/模式状态；追加 120 秒历史（worker）；无直接硬件写（按钮通过 Command）
+关联功能：HW_TELEMETRY_003、UI_CURVE_002、SAFE_TAKEOVER_002、SAFE_ADJUST_003
+风险等级：中（展示真实性与控制入口）
+验证方式：真机 GUI 亮/暗主题截图（87–90°C、5234/5515 RPM、双卡）；滚动图：120 秒温度/RPM 曲线；单元测试不涉及 UI 像素
+状态：已实现，已真机截图验证
+
+FLOW_ID：UI_CURVE_002
+功能名称：曲线编辑与保存/启用
+入口：顶部“温度曲线”页；仪表盘“温度曲线”模式按钮
+触发点：`curve_view::show`、DragValue 改变、添加/删除/恢复默认、仅保存/启用并应用
+客户端文件：`src/app/curve_view.rs`、`src/app/mod.rs`、`src/settings.rs`
+客户端函数或事件：`curve_view::show`、`normalize_curve`、`App::save_settings`、`Command::{SetCurve, EnableCurve}`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：`settings.curve` 写入 settings.json；曲线点内存编辑；EnableCurve 通过 worker 写入风扇（受安全约束）
+状态变化：编辑即时在内存/预览更新；保存持久化；启用/更新改变 phase→Curve（引擎决定）或返回错误
+关联功能：SAFE_CURVE_004、UI_SETTINGS_003、HW_WRITE_004
+风险等级：中（曲线编辑数据影响控制目标）
+验证方式：亮色主题截图 `docs/images/curve-light.png`（6 节点、预览、当前 90°C→100%、按钮状态正确）；未在真机（保护中）点击启用；曲线单测覆盖验证/求值/归一化
+状态：已实现，已界面截图验证；真机未启用曲线
+
+FLOW_ID：UI_SETTINGS_003
+功能名称：设置读取/保存与界面（启动行为、语言、主题、更新、硬件信息）
+入口：顶部“设置”页；`App::new` 启动加载
+触发点：`settings_page::show`、`App::{set_auto_start,set_silent_start,set_language,save_settings}`
+客户端文件：`src/app/settings_page.rs`、`src/settings.rs`、`src/app/mod.rs`
+客户端函数或事件：`SettingsStore::{load,save}`、`Settings::sanitize`、`effective_language`、`set_autostart`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：`%APPDATA%\Fan-Control\settings.json`（schema v2，language/auto_start/silent_start/theme/curve）；HKCU Run 值；注册表安装器语言读取
+状态变化：开关/选择即时修改内存→保存成功才生效（失败回滚）；损坏设置回退默认且不覆盖；旧 schema 升级
+关联功能：SYS_AUTOSTART_010、UI_THEME_012、UI_CURVE_002、UPD_CHECK_001
+风险等级：中（持久化与注册表）
+验证方式：settings 8 个单测；真机真实点击开启/关闭开机自启动并核对 HKCU Run 与 settings；静默启动开关持久化；语言切 English 后持久化 `language=en-US` 并回切；亮/暗设置截图
+状态：已实现，已真机验证（核心设置）
+
+FLOW_ID：UI_TRAY_004
+功能名称：系统托盘、隐藏到托盘与静默启动
+入口：托盘图标左键/右键；顶部“收起到托盘”按钮；`silent_start=true` 或 `--silent` 启动
+触发点：`tray::create` 回调、`TraySignals`、`App::{show_window,hide_to_tray}`、`App::new` 隐藏首帧
+客户端文件：`src/tray.rs`、`src/app/mod.rs`、`src/main.rs`、`src/worker.rs`
+客户端函数或事件：`TrayIconEvent`、`MenuEvent`、`wake_hidden_window`、`ViewportCommand::Visible`、`window_icon/tray_icon`（brand）
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：只读品牌 32px RGBA 生成托盘图标；写内存 visible 标志与 worker visibility（隐藏降频）；无持久化（除 silent_start 设置）
+状态变化：隐藏→`visible=false`、停止重绘、worker 3s 轮询；托盘左键→窗口显示、`Command::Refresh`；右键菜单 show/settings/exit
+关联功能：UI_CLOSE_005、SYS_WORKER_011、UI_SETTINGS_003、SYS_EXIT_EVENT_008
+风险等级：中（后台驻留与不可见状态）
+验证方式：真机托盘图标截图（32px 品牌图标）；真实左键点击→窗口 visible=True 并渲染；真实点击“收起到托盘”→窗口 visible=False 进程存活；静默启动→窗口 visible=False、进程存活、CPU 约 0.94%（15s）；**右键菜单弹出未用真实右键自动化验证**
+状态：已实现，已真机验证（左键/隐藏/静默）；右键菜单项未实测
+
+FLOW_ID：UI_CLOSE_005
+功能名称：关闭窗口/托盘退出/外部请求的安全退出屏障
+入口：窗口关闭按钮（WM_CLOSE/close_requested）、托盘菜单退出（TraySignals.exit）、外部退出命名事件
+触发点：`App::handle_close_request`、`App::attempt_exit`、`App::update` 外部标志、`shutdown_modal`
+客户端文件：`src/app/mod.rs`、`src/worker.rs`
+客户端函数或事件：`handle_close_request`、`attempt_exit`、`WorkerHandle::shutdown`、`shutdown_modal`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：阻塞等待 `ShutdownReport`；成功→`allow_close=true` 并 `ViewportCommand::Close`；失败→`shutdown_error`，窗口保持/显示
+状态变化：请求退出→worker 恢复自动/读回→成功关闭；失败保持进程与故障态并给模态（重试恢复/再次退出/关闭提示）；关闭时 `CancelClose`
+关联功能：SAFE_SHUTDOWN_008、HW_AUTO_RESTORE_005、UI_TRAY_004、SYS_EXIT_EVENT_008
+风险等级：高（防止绕过恢复确认）
+验证方式：真机可见窗口 `CloseMainWindow()`（WM_CLOSE）→进程退出、--probe 正常；真实关闭后重启正常；退出失败路径由安全单测覆盖（未真机复现）；模态按钮未真机点击
+状态：已实现，已真机验证（成功路径）
+
+FLOW_ID：SYS_SINGLE_007
+功能名称：单实例互斥体
+入口：第二个 `Fan-Control.exe` 启动
+触发点：`SingleInstance::acquire("Local\\Fan-Control.SingleInstance.1")`
+客户端文件：`src/single_instance.rs`、`src/main.rs`
+客户端函数或事件：`CreateMutexW`、`GetLastError()==ERROR_ALREADY_EXISTS`、`MessageBoxW` 提示
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：无持久化；第二实例不读设置、不创建 worker、不访问硬件
+状态变化：首实例持锁→第二实例 MessageBox 并退出 0；首实例退出释放
+关联功能：SYS_WORKER_011、UI_TRAY_004
+风险等级：中（防止并发硬件控制）
+验证方式：单测同进程重复获取失败/释放后再获取；真机第二实例未通过真实双击验证（逻辑简单；单测覆盖 mutex）
+状态：已实现，已单测验证；第二实例提示未真机交互验证
+
+FLOW_ID：SYS_EXIT_EVENT_008
+功能名称：安装器/卸载器请求安全退出（命名事件 + 隐藏唤醒）
+入口：NSIS `CloseRunningApp` / `un.CloseRunningApp` 设置 `Local\Fan-Control.RequestExit`
+触发点：`spawn_exit_event_watcher` 的 `WaitForSingleObject` 返回 0 → `external_exit=true`、`ctx.request_repaint()`、`wake_hidden_window()`
+客户端文件：`src/app/mod.rs`、`installer/Fan-Control.nsi`
+客户端函数或事件：`spawn_exit_event_watcher`、`wake_hidden_window`（FindWindowW + ShowWindow SW_SHOWNOACTIVATE）、`attempt_exit`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：无文件；命名事件内核对象；唤醒隐藏窗口进入 update
+状态变化：事件信号→UI 醒来→attempt_exit→worker 恢复自动并读回→Close；应用不在运行则 NSIS FindWindow 直接通过
+关联功能：UI_CLOSE_005、SAFE_SHUTDOWN_008、INST_UPGRADE_002、INST_UNINSTALL_003
+风险等级：高（升级前必须安全退出，不能强杀）
+验证方式：真机调试日志确认 watcher Wait 返回 0→“update saw external exit flag”→shutdown ok→进程退出；真机静默隐藏进程收到信号 3s 内退出；运行中静默升级 2.1s 完成并保留设置；运行中卸载成功；可见窗口 WM_CLOSE 也能退出
+状态：已实现，已真机验证
+
+FLOW_ID：SYS_AUTOSTART_010
+功能名称：开机自启动（当前用户 HKCU Run）
+入口：设置页“开机自启动”开关
+触发点：`App::set_auto_start(enabled)` → `settings::set_autostart(enabled, exe_path)`
+客户端文件：`src/settings.rs`、`src/app/mod.rs`、`src/app/settings_page.rs`、`src/main.rs`
+客户端函数或事件：`set_autostart`、`autostart_command`、`autostart_value`；`App::new` 启用了设置时同步当前 exe 路径
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 值 `Fan-Control` = `"<exe绝对路径>"`（带引号无参数）；settings.auto_start
+状态变化：开启→写 Run 后保存；禁用→删除 Run 值后保存；保存失败回滚注册表；不触碰其他 Run 项
+关联功能：UI_SETTINGS_003、SYS_WORKER_011
+风险等级：中（系统启动项）
+验证方式：真实点击开关：Run 值出现为 debug exe 路径、settings.auto_start=true；再次点击 Run 值消失、auto_start=false；settings 单测（命令加引号）；**未在真实注销/重启后验证自动启动**
+状态：已实现，注册表读写真机验证；实际重启自启动未验证
+
+FLOW_ID：SYS_WORKER_011
+功能名称：唯一后台控制线程与共享快照
+入口：`WorkerHandle::spawn(settings.curve)`（`App::new`）
+触发点：线程 `fan-control-worker` 循环：`recv_timeout` 命令/超时 tick；`publish` 更新共享 `RuntimeSnapshot`；`Shutdown` 退出
+客户端文件：`src/worker.rs`、`src/main.rs`、`src/app/mod.rs`
+客户端函数或事件：`WorkerHandle::{spawn,snapshot,send,set_visible,shutdown}`、`run_worker`、`worker_loop`、`WorkerLoop::{tick,handle_command}`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：内存 `RuntimeSnapshot`（最多 120 个 Sample）、`action_error`；线程生命周期；不写文件
+状态变化：启动即 tick/初始化；命令串行执行；隐藏非软件模式 3s 间隔；可见或软件控制 1s；Shutdown ok 退出否则继续存活待重试
+关联功能：SAFE_START_001、UI_DASH_001、UI_TRAY_004、UI_CLOSE_005
+风险等级：中（并发与生命周期）
+验证方式：真机 GUI 运行（快照更新/界面数据）；静默后台 CPU 0.94%；事件退出/升级/卸载；panic 兜底未真机注入测试；无独立 worker 单测
+状态：已实现，真机运行验证；panic/并发异常仅代码审查
+
+FLOW_ID：UI_THEME_012
+功能名称：明暗主题切换与持久化（默认亮色/白天）
+入口：设置页“外观主题”按钮（浅色·白天 / 深色·夜晚）；启动加载 settings.theme
+触发点：`App::set_theme(ctx, mode)` → `theme::apply` + `save_settings`；`App::new` → `theme::install(ctx, settings.theme)`
+客户端文件：`src/app/theme.rs`、`src/app/settings_page.rs`、`src/app/mod.rs`、`src/settings.rs`
+客户端函数或事件：`ThemeMode::{Light,Dark}`、`theme::{install,apply,set_mode,palette}`、`App::set_theme`
+API/服务端入口：不适用
+服务端核心文件：不适用
+数据影响：`settings.theme` 持久化为 `light`/`dark`；内存 `Palette`/Visuals 切换；无硬件写
+状态变化：默认/旧设置无 theme → Light；切换立即改变全部语义色（Light/Dark 两套 Visuals 槽位同时写入避免 eframe 系统主题覆盖）；保存失败不阻止界面切换但记录 message
+关联功能：UI_SETTINGS_003、UI_DASH_001、UI_CURVE_002
+风险等级：低（视觉/持久化）
+验证方式：settings 单测（默认 Light、往返 Dark、旧文件缺 theme 回退 Light、schema 升级）；以 `theme:"light"`（默认）与 `theme:"dark"` 两份 settings 启动 release，应用内截图 `dashboard-light/dark.png`、`settings-light/dark.png`、`curve-light.png` 全部检查；真实点击主题按钮未用鼠标自动化复测（与语言按钮同一 `set_language/set_theme` 模式；apply 调用路径编译/单测+持久化加载验证）
+状态：已实现，亮/暗渲染与持久化加载已验证；按钮真实点击未复测

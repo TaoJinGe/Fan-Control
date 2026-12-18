@@ -1,0 +1,655 @@
+//! 监控仪表盘：CPU/GPU 温度、内存、每路风扇卡片与独立滑块、模式控制。
+
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, RichText, Sense, Stroke,
+};
+
+use super::i18n::t;
+use super::{channel_label, theme, App, View};
+use crate::safety::{Owner, Phase};
+use crate::worker::{Command, RuntimeSnapshot};
+
+pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
+    let lang = app.language;
+    ui.add_space(2.0);
+    hero_row(ui, lang, snap);
+    ui.add_space(12.0);
+    control_bar(app, ui, snap);
+    ui.add_space(10.0);
+    if snap.safety.protection_latched || snap.safety.phase == Phase::Fault {
+        warning_banner(ui, lang, snap);
+        ui.add_space(10.0);
+    }
+    if snap.safety.channels.is_empty() {
+        read_only_card(ui, lang, snap);
+    } else {
+        fan_cards(app, ui, snap);
+    }
+    ui.add_space(14.0);
+    super::charts::show(app, ui, snap);
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn hero_row(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
+    ui.columns(3, |cols| {
+        temp_card(
+            &mut cols[0],
+            lang,
+            t(lang, "CPU 温度", "CPU temperature"),
+            snap.cpu_temp_c(),
+            &snap.identity.cpu_name,
+            if !snap.safety.channels.is_empty() {
+                t(
+                    lang,
+                    "来源：Clevo 通道 1（EC 温度）",
+                    "Source: Clevo channel 1 (EC)",
+                )
+            } else {
+                t(
+                    lang,
+                    "来源：通用 Windows 热区",
+                    "Source: generic Windows thermal zone",
+                )
+            },
+        );
+        temp_card(
+            &mut cols[1],
+            lang,
+            t(lang, "GPU 温度", "GPU temperature"),
+            snap.gpu_temp_c(),
+            snap.gpu_name.as_deref().unwrap_or(t(
+                lang,
+                "未检测到 NVIDIA GPU",
+                "No NVIDIA GPU detected",
+            )),
+            if snap.safety.channels.len() >= 2 {
+                t(
+                    lang,
+                    "来源：Clevo 通道 2（EC 温度）",
+                    "Source: Clevo channel 2 (EC)",
+                )
+            } else {
+                t(
+                    lang,
+                    "来源：NVIDIA NVML（只读）",
+                    "Source: NVIDIA NVML (read-only)",
+                )
+            },
+        );
+        memory_card(&mut cols[2], lang, snap);
+    });
+}
+
+fn temp_card(
+    ui: &mut egui::Ui,
+    lang: crate::settings::Language,
+    title: &str,
+    value: Option<f32>,
+    detail: &str,
+    source: &str,
+) {
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.set_min_height(74.0);
+        theme::small_label(ui, title);
+        let color = value.map(theme::temp_color).unwrap_or(theme::muted());
+        ui.label(
+            RichText::new(super::format_signed_temp(value, lang))
+                .size(34.0)
+                .strong()
+                .color(color),
+        );
+        ui.label(
+            RichText::new(format!("{source} · {}", truncate(detail, 44)))
+                .size(11.0)
+                .color(theme::faint()),
+        );
+    });
+}
+
+fn memory_card(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.set_min_height(74.0);
+        theme::small_label(ui, t(lang, "系统内存", "System memory"));
+        match snap.memory {
+            Some((used, total)) if total > 0 => {
+                let frac = used as f32 / total as f32;
+                ui.label(
+                    RichText::new(format!(
+                        "{:.1} / {:.1} GiB",
+                        used as f64 / 1_073_741_824.0,
+                        total as f64 / 1_073_741_824.0
+                    ))
+                    .size(26.0)
+                    .strong()
+                    .color(theme::text()),
+                );
+                let width = ui.available_width().max(80.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(width, 12.0), Sense::hover());
+                let radius = egui::CornerRadius::same(6);
+                ui.painter().rect_filled(rect, radius, theme::border_soft());
+                let mut filled = rect;
+                filled.set_width((rect.width() * frac.clamp(0.0, 1.0)).max(0.0));
+                if filled.width() > 0.5 {
+                    ui.painter().rect_filled(filled, radius, theme::accent());
+                }
+                ui.label(
+                    RichText::new(format!("{:.0}% {}", frac * 100.0, t(lang, "已用", "used")))
+                        .size(11.0)
+                        .color(theme::faint()),
+                );
+            }
+            _ => {
+                ui.label(
+                    RichText::new("--")
+                        .size(34.0)
+                        .strong()
+                        .color(theme::muted()),
+                );
+                ui.label(
+                    RichText::new(t(lang, "内存状态不可用", "Memory status unavailable"))
+                        .size(11.0)
+                        .color(theme::faint()),
+                );
+            }
+        }
+    });
+}
+
+fn mode_button(ui: &mut egui::Ui, text: &str, selected: bool, enabled: bool) -> egui::Response {
+    let button = egui::Button::new(RichText::new(text).size(13.0).strong().color(if selected {
+        theme::accent_text_on()
+    } else {
+        theme::text()
+    }))
+    .fill(if selected {
+        theme::accent()
+    } else {
+        theme::control_bg()
+    })
+    .stroke(Stroke::new(
+        1.0_f32,
+        if selected {
+            theme::accent()
+        } else {
+            theme::border()
+        },
+    ))
+    .corner_radius(egui::CornerRadius::same(9))
+    .min_size(vec2(98.0, 30.0));
+    ui.add_enabled(enabled, button)
+}
+
+fn control_bar(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
+    let lang = app.language;
+    let safety = &snap.safety;
+    let mut action: Option<Command> = None;
+    let mut open_curve_view = false;
+
+    theme::inset_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(t(lang, "控制模式", "Control mode"))
+                    .size(12.5)
+                    .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+
+            let auto_selected = safety.phase == Phase::Auto
+                || (safety.phase == Phase::Protect && safety.owner != Owner::Software);
+            let auto_enabled = auto_selected || safety.can_return_auto;
+            if mode_button(
+                ui,
+                t(lang, "硬件自动", "Firmware auto"),
+                auto_selected,
+                auto_enabled,
+            )
+            .clicked()
+                && safety.can_return_auto
+                && !auto_selected
+            {
+                action = Some(Command::ReturnAuto);
+            }
+
+            let manual_selected = safety.phase == Phase::Manual;
+            let manual_enabled = manual_selected || safety.can_takeover;
+            if mode_button(
+                ui,
+                t(lang, "手动控制", "Manual"),
+                manual_selected,
+                manual_enabled,
+            )
+            .clicked()
+                && !manual_selected
+            {
+                let floor = safety.floor_percent.max(1);
+                let targets: Vec<u8> = app.manual_targets.iter().map(|v| (*v).max(floor)).collect();
+                action = Some(Command::Takeover(targets));
+            }
+
+            let curve_selected = safety.phase == Phase::Curve;
+            let curve_enabled = curve_selected || safety.can_curve;
+            if mode_button(
+                ui,
+                t(lang, "温度曲线", "Fan curve"),
+                curve_selected,
+                curve_enabled,
+            )
+            .clicked()
+            {
+                if curve_selected {
+                    open_curve_view = true;
+                } else {
+                    action = Some(Command::EnableCurve(app.curve_points.clone()));
+                }
+            }
+
+            if safety.can_recover {
+                ui.add_space(6.0);
+                if ui
+                    .add(theme::action_button(
+                        t(lang, "重试恢复固件自动", "Retry auto restore"),
+                        false,
+                    ))
+                    .clicked()
+                {
+                    action = Some(Command::Recover);
+                }
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {:.0}%",
+                        t(lang, "安全下限", "Safety floor"),
+                        safety.floor_percent
+                    ))
+                    .size(11.5)
+                    .color(theme::muted()),
+                );
+            });
+        });
+        ui.add_space(4.0);
+
+        let error_text = snap.action_error.clone().or_else(|| {
+            if safety.error.is_empty() {
+                None
+            } else {
+                Some(safety.error.clone())
+            }
+        });
+        let (text, color) = if let Some(err) = error_text {
+            (err, theme::danger())
+        } else if !safety.notice.is_empty() {
+            (safety.notice.clone(), theme::muted())
+        } else {
+            (
+                t(lang, "等待控制状态…", "Waiting for control state…").to_string(),
+                theme::faint(),
+            )
+        };
+        ui.add(
+            egui::Label::new(RichText::new(text).size(12.0).color(color))
+                .wrap()
+                .selectable(false),
+        );
+    });
+
+    if let Some(command) = action {
+        app.worker.send(command);
+    }
+    if open_curve_view {
+        app.view = View::Curve;
+    }
+}
+
+fn warning_banner(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
+    let safety = &snap.safety;
+    let (title, body, color) = if safety.phase == Phase::Fault {
+        (
+            t(
+                lang,
+                "故障回退：已停止写入",
+                "Fault fallback: writes stopped",
+            ),
+            if safety.error.is_empty() {
+                t(
+                    lang,
+                    "控制状态未确认，请重试恢复固件自动或退出恢复。",
+                    "Control is unconfirmed. Retry restoring firmware auto or exit to recover.",
+                )
+                .to_string()
+            } else {
+                safety.error.clone()
+            },
+            theme::danger(),
+        )
+    } else if safety.full_blast_confirmed {
+        (
+            t(lang, "高温保护：两路已满转，请先处理散热", "Thermal protection: all fans at 100%, cool the system first"),
+            t(lang, "最高通道温度达到 85°C 并已写入 100% 读回确认。温度降到 80°C 或以下后自动解除；请同时清灰、检查风道。", "Max channel temperature reached 85°C and both channels were written to 100% and read back. Protection releases at 80°C or below.").to_string(),
+            theme::warn(),
+        )
+    } else if safety.protection_latched {
+        (
+            t(lang, "高温保护已触发，尚未确认全部满转", "Thermal protection latched; full speed not fully confirmed"),
+            t(lang, "最高通道温度达到 85°C。请立即降低负载并检查实际读数；不要继续手动调速。", "Max channel temperature reached 85°C. Reduce load and check the actual readings; manual adjustment is blocked.").to_string(),
+            theme::danger(),
+        )
+    } else {
+        (
+            t(lang, "控制状态提示", "Control notice"),
+            safety.notice.clone(),
+            theme::muted(),
+        )
+    };
+    let mut frame = theme::inset_frame();
+    if safety.phase == Phase::Fault || safety.protection_latched {
+        frame = frame
+            .fill(
+                if safety.phase == Phase::Fault || safety.full_blast_confirmed {
+                    theme::danger_bg()
+                } else {
+                    theme::warn_bg()
+                },
+            )
+            .stroke(Stroke::new(1.0_f32, color));
+    }
+    frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(RichText::new(title).size(14.0).strong().color(color));
+        ui.add(
+            egui::Label::new(RichText::new(body).size(12.0).color(theme::text()))
+                .wrap()
+                .selectable(false),
+        );
+    });
+}
+
+fn read_only_card(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(
+            RichText::new(t(
+                lang,
+                "未检测到可安全控制的风扇适配器",
+                "No safely controllable fan adapter detected",
+            ))
+            .size(19.0)
+            .strong(),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(t(
+                    lang,
+                    "当前以只读监控运行：只显示可获得的真实温度读数，绝不会写入未知的硬件接口。",
+                    "Running read-only: only available real temperature readings are shown; unknown hardware interfaces are never written.",
+                ))
+                .size(13.0)
+                .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        let detail = snap
+            .unavailable_reason
+            .clone()
+            .unwrap_or_else(|| snap.identity.write_block_reason.clone());
+        if !detail.is_empty() {
+            ui.label(
+                RichText::new(detail)
+                    .size(12.0)
+                    .color(theme::warn())
+                    .family(egui::FontFamily::Monospace),
+            );
+        }
+        if let Some(gpu) = &snap.gpu_name {
+            ui.label(
+                RichText::new(format!(
+                    "{}: {}",
+                    t(lang, "已检测到 GPU", "Detected GPU"),
+                    gpu
+                ))
+                .size(12.0)
+                .color(theme::muted()),
+            );
+        }
+    });
+}
+
+fn fan_cards(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
+    let n = snap.safety.channels.len();
+    let mut index = 0usize;
+    // 每行最多两张卡；用等宽 columns 避免 wrapping 导致的垂直错位。
+    while index < n {
+        let count = (n - index).min(2);
+        let row_start = index;
+        ui.columns(count, |cols| {
+            for (j, col) in cols.iter_mut().enumerate() {
+                let card_w = col.available_width();
+                fan_card(app, col, snap, row_start + j, card_w);
+            }
+        });
+        index += count;
+        if index < n {
+            ui.add_space(10.0);
+        }
+    }
+}
+
+fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usize, card_w: f32) {
+    let lang = app.language;
+    let safety = &snap.safety;
+    let Some(channel) = safety.channels.get(index) else {
+        return;
+    };
+    let phase = safety.phase;
+    let floor = safety.floor_percent.max(1);
+    let manual_enabled = phase == Phase::Manual && safety.can_adjust;
+
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width((card_w - 36.0).max(120.0));
+        ui.set_min_height(172.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    theme::small_label(ui, format!("{} {}", t(lang, "通道", "Channel"), index + 1));
+                    if !channel.valid {
+                        theme::pill(ui, t(lang, "旧读数", "stale"), theme::warn());
+                    }
+                });
+                ui.label(
+                    RichText::new(channel_label(lang, index))
+                        .size(19.0)
+                        .strong()
+                        .color(theme::text()),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!("{:.0}°C", channel.temperature_c))
+                        .size(30.0)
+                        .strong()
+                        .color(theme::temp_color(channel.temperature_c)),
+                );
+                theme::small_label(ui, t(lang, "通道温度", "Channel temperature"));
+            });
+            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(102.0, 102.0), Sense::hover());
+                let color = match phase {
+                    Phase::Fault => theme::muted(),
+                    Phase::Protect => theme::danger(),
+                    _ => theme::accent(),
+                };
+                draw_gauge(
+                    ui.painter(),
+                    rect,
+                    channel.duty_percent as f32 / 100.0,
+                    color,
+                    lang,
+                );
+            });
+        });
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{}", channel.rpm))
+                    .size(25.0)
+                    .strong()
+                    .color(theme::text()),
+            );
+            ui.label(RichText::new("RPM").size(12.0).color(theme::muted()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {:.0}%",
+                        t(lang, "实际占空比", "Duty"),
+                        channel.duty_percent
+                    ))
+                    .size(12.0)
+                    .color(theme::muted()),
+                );
+            });
+        });
+
+        ui.add_space(4.0);
+        let mut value = if manual_enabled {
+            app.manual_targets
+                .get(index)
+                .copied()
+                .unwrap_or(channel.duty_percent)
+        } else {
+            safety
+                .targets
+                .get(index)
+                .copied()
+                .unwrap_or(channel.duty_percent)
+        };
+        value = value.clamp(floor, 100);
+
+        ui.add_enabled_ui(manual_enabled, |ui| {
+            let response = ui.add(
+                egui::Slider::new(&mut value, floor..=100)
+                    .integer()
+                    .show_value(true)
+                    .suffix("%")
+                    .trailing_fill(true),
+            );
+            if manual_enabled && response.changed() {
+                if let Some(target) = app.manual_targets.get_mut(index) {
+                    *target = value;
+                }
+                if response.drag_stopped() || !response.dragged() {
+                    let targets = app.manual_targets.clone();
+                    app.worker.send(Command::SetTargets(targets));
+                }
+            }
+        });
+
+        let hint = match phase {
+            Phase::Manual => format!(
+                "{} {}% · {}",
+                t(lang, "安全下限", "Safety floor"),
+                floor,
+                t(
+                    lang,
+                    "松开滑块后写入并读回校验",
+                    "release to write and verify"
+                )
+            ),
+            Phase::Curve => format!(
+                "{} {}% · {}",
+                t(lang, "曲线目标", "Curve target"),
+                safety
+                    .targets
+                    .get(index)
+                    .copied()
+                    .unwrap_or(channel.duty_percent),
+                t(
+                    lang,
+                    "由最高通道温度计算",
+                    "computed from max channel temperature"
+                )
+            ),
+            Phase::Protect => t(
+                lang,
+                "高温保护：手动调速已锁定，保持 100%",
+                "Thermal protection: manual control locked at 100%",
+            )
+            .to_string(),
+            Phase::Fault => t(
+                lang,
+                "故障回退：禁止写入，请先重试恢复固件自动",
+                "Fault fallback: writes blocked; retry firmware auto first",
+            )
+            .to_string(),
+            Phase::Auto => t(
+                lang,
+                "硬件自动控制中；切换到“手动控制”后可独立调速",
+                "Firmware auto is active; switch to Manual to adjust this fan",
+            )
+            .to_string(),
+        };
+        ui.label(RichText::new(hint).size(11.0).color(theme::faint()));
+    });
+}
+
+fn draw_gauge(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    fraction: f32,
+    color: Color32,
+    lang: crate::settings::Language,
+) {
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.5 - 9.0;
+    let start = 135f32.to_radians();
+    let sweep = 270f32.to_radians();
+    let steps = 64usize;
+    let point_at = |frac: f32| -> egui::Pos2 {
+        let angle = start + sweep * frac;
+        pos2(
+            center.x + angle.cos() * radius,
+            center.y + angle.sin() * radius,
+        )
+    };
+    let bg: Vec<egui::Pos2> = (0..=steps)
+        .map(|i| point_at(i as f32 / steps as f32))
+        .collect();
+    painter.add(egui::Shape::line(
+        bg,
+        Stroke::new(7.0_f32, theme::border_soft()),
+    ));
+    let filled = (fraction.clamp(0.0, 1.0) * steps as f32).round() as usize;
+    if filled >= 1 {
+        let pts: Vec<egui::Pos2> = (0..=filled)
+            .map(|i| point_at(i as f32 / steps as f32))
+            .collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(7.0_f32, color)));
+    }
+    painter.text(
+        center + vec2(0.0, -3.0),
+        Align2::CENTER_CENTER,
+        format!("{:.0}%", fraction * 100.0),
+        FontId::new(21.0, egui::FontFamily::Proportional),
+        theme::text(),
+    );
+    painter.text(
+        center + vec2(0.0, 17.0),
+        Align2::CENTER_CENTER,
+        t(lang, "占空比", "duty"),
+        FontId::new(10.0, egui::FontFamily::Proportional),
+        theme::faint(),
+    );
+}

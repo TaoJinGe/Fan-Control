@@ -1,0 +1,57 @@
+name: Release
+
+# Formal releases are published only by pushing an authorized SemVer tag (vX.Y.Z).
+# The tag must match Cargo.toml's version and docs/releases/vX.Y.Z/README.md.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+      - name: Verify tag matches package version and release notes exist
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.TrimStart('v')
+          $cargo = Get-Content Cargo.toml -Raw
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'no version in Cargo.toml' }
+          if ($Matches[1] -ne $version) { throw "Tag $tag does not match Cargo.toml version $($Matches[1])" }
+          if (-not (Test-Path "docs/releases/$tag/README.md")) { throw "Missing docs/releases/$tag/README.md" }
+      - name: Full local checks, build and packaging
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Publish GitHub Release and verify assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.TrimStart('v')
+          $files = @(
+            "dist/Fan-Control-Setup-$version.exe",
+            'dist/Fan-Control.exe',
+            'dist/SHA256SUMS.txt',
+            "dist/RELEASE_NOTES-v$version.md"
+          )
+          gh release create $tag $files --title "Fan-Control $tag" --notes-file "docs/releases/$tag/README.md" --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          $remote = gh release view $tag --json tagName,isDraft,isPrerelease,assets,url | ConvertFrom-Json
+          if ($remote.isDraft -or $remote.isPrerelease) { throw 'Release must be a formal stable release' }
+          foreach ($name in @("Fan-Control-Setup-$version.exe", 'Fan-Control.exe', 'SHA256SUMS.txt', "RELEASE_NOTES-v$version.md")) {
+            if (-not ($remote.assets | Where-Object { $_.name -eq $name })) { throw "Missing remote asset $name" }
+          }
+          Write-Host "Release verified: $($remote.url)"

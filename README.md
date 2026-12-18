@@ -1,25 +1,110 @@
 # Fan-Control · 风扇控制
 
-Fan-Control 是一款面向通用 Windows 电脑的风扇控制与硬件温度监控软件，目标是轻量、美观、稳定，尽可能降低资源占用。
+Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**的风扇控制与硬件温度监控软件。使用 Rust 与 egui/eframe + glow 原生绘制，不依赖 Electron、Tauri、Wails 或 WebView2。
 
-> 当前状态：项目初始化完成，处于开发阶段。已完成功能与验证结果将在实测后如实更新。
+> 当前状态：v0.1.0 候选版本，本地开发与验证已完成；尚未创建 GitHub Release（正式发布需独立授权）。
 
-## 目标（规划）
+![Fan-Control 亮色主题（默认）监控界面](docs/images/dashboard-light.png)
 
-- 自动识别电脑硬件及支持的风扇控制通道，只对可安全验证的硬件执行写入。
-- 实时显示 CPU、GPU 温度、风扇实际转速（RPM）及硬件支持的转速百分比。
-- 通过滑块独立调整各风扇转速，支持手动模式与硬件自动模式。
-- 根据温度自动调整风扇转速的自定义曲线。
-- 实时显示温度与转速变化趋势。
-- 高温保护、异常回退、安全退出及恢复硬件自动控制。
-- 最小化到系统托盘、单实例运行。
-- 开机自启动、静默启动、持久化设置、通过 GitHub Releases 检测并安装更新。
+## 功能
 
-## 技术选型（规划）
+- **硬件自动识别**：读取厂商、机型、BIOS、CPU/GPU 信息，自动识别 Clevo DCHU 适配器与可用风扇通道；未通过写入门禁的设备只读监控，绝不写入未知接口。
+- **实时监控**：CPU / GPU 温度、每路风扇实际 RPM 与占空比、内存使用；NVIDIA GPU 温度另经 NVML 只读读取，通用系统热区作为回退。
+- **独立手动调速**：每路风扇一个滑块；写入后逐通道读回校验，低于安全下限的请求自动提升。
+- **自定义温度曲线**：按最高通道温度查询折线得到目标转速；节点可增删/编辑，结果仍受安全下限与高温保护约束。
+- **实时趋势**：最近 120 秒温度与转速曲线（egui_plot），每 1 秒采样真实硬件读数。
+- **安全保护**：85°C 高温保护锁存（≤80°C 解除）、40/60/80% 分段下限与 3°C 滞回、外部接管回退、连续 3 次读取失败回退、故障锁定、睡眠恢复、退出恢复固件自动并读回确认。
+- **设置**：开机自启动、静默启动（两项独立且持久化）、界面语言（简体中文/English）、亮色/深色主题（默认亮色·白天主题）、版本与检测更新。
+- **托盘**：左键显示主窗口，右键菜单（打开主界面/设置/退出）；“收起到托盘”隐藏主窗口并继续后台监控，隐藏时停止界面重绘并降低遥测轮询频率。
+- **单实例、安全退出**：命名互斥体防止第二个控制线程；关闭/托盘退出/安装升级前必须先恢复固件自动并读回确认，失败会阻止退出并给出提示。
+- **统一品牌**：唯一 `assets/logo.svg` 源文件，生成主界面左上角、底部状态栏、系统托盘、窗口/EXE、安装程序与快捷方式图标（由 `tools/icon-gen` 统一栅格化）。
+- **NSIS 安装向导**：首屏语言选择（默认简体中文）、盘符下拉与自定义路径（默认 `D:\Program Files (x86)\Fan-Control`，无 D 盘回退 C 盘）、升级沿用旧目录、安装/卸载前安全关闭旧实例、完成页默认勾选启动、标准卸载。
+- **应用内更新**：从 GitHub Releases 检测最新正式版，显示版本与更新内容；点击“安装更新”后下载并显示进度，完成大小 / SHA-256 / 来源 / 签名状态校验后弹出安装向导；失败不执行安装程序。
 
-Rust 核心程序，egui + eframe 图形界面，glow 渲染，egui_plot 趋势曲线，windows-rs 调用 Windows 接口，tray-icon 系统托盘，NSIS 制作 Windows 安装程序。不使用 Electron、Tauri、Wails、WebView2 等依赖浏览器内核的界面方案。
+## 界面截图
 
-## 相关链接
+| 亮色（默认） | 深色（设置中切换） |
+| --- | --- |
+| ![亮色监控](docs/images/dashboard-light.png) | ![深色监控](docs/images/dashboard-dark.png) |
+| ![温度曲线](docs/images/curve-light.png) | ![亮色设置](docs/images/settings-light.png) |
 
-- GitHub 仓库：<https://github.com/TaoJinGe/Fan-Control>
-- 发布页：<https://github.com/TaoJinGe/Fan-Control/releases>
+更多截图：`docs/images/`（含深色设置页与安装向导语言/位置/完成页）。
+
+## 快速开始
+
+### 运行已构建的绿色版
+
+```powershell
+.\dist\Fan-Control.exe
+```
+
+### 命令行
+
+```text
+Fan-Control.exe --probe          只读硬件探测（不调用任何写入函数）
+Fan-Control.exe --write-test     真机写入验证：仅写 100% + 读回 + 恢复自动
+Fan-Control.exe --update-check   查询 GitHub Releases 最新正式版本
+Fan-Control.exe --silent         本次启动隐藏到系统托盘
+Fan-Control.exe --version | --help
+```
+
+`--probe` 与 `--write-test` 在真机上输出实际读数/协议结果；不会把测试数据伪装成硬件数据。
+
+### 从源码构建与测试
+
+要求：Windows 10/11 x64、Rust stable（MSVC 工具链）、NSIS 3.x（默认安装位置即可），以及 PowerShell 5.1+。
+
+```powershell
+cargo test --locked          # 69 个单元测试：协议、门禁、状态机、设置、更新校验
+.\scripts\check.ps1          # 图标一致性 + fmt + clippy + 测试 + 敏感 token 模式扫描
+.\scripts\build.ps1          # 完整检查 + release 构建 + NSIS 安装包 + dist/SHA256SUMS.txt
+.\scripts\release.ps1        # 仅预检构建；不会发布（真正的发布需要 -Publish 与明确授权）
+```
+
+`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.1.0.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.1.0.md`。
+`.github/workflows/ci.yml` 在 push/PR 上执行相同检查；`.github/workflows/release.yml` 仅在推送正式 SemVer 标签 `vX.Y.Z` 时构建并发布 GitHub Release（唯一官方发布渠道）。
+
+### 更新与安装
+
+- 官方发布页：<https://github.com/TaoJinGe/Fan-Control/releases>
+- 更新流程：设置 → 版本与更新 → 检测更新 → 安装更新（自动下载 → 显示进度 → 校验 → 弹出 NSIS 安装向导）。
+- 安装向导安装到 `D:\Program Files (x86)\Fan-Control`（无 D 盘时 `C:\Program Files (x86)\Fan-Control`），可在下拉框切换盘符或点击“浏览…”自定义。
+- 升级沿用原安装目录并保留 `%APPDATA%\Fan-Control\settings.json`；卸载保留用户设置。
+
+## 安全边界与限制（重要）
+
+- **只允许已验证的白名单写入**：仅 `HASEE Computer / N960SC / BIOS 1.07.02THZX / InsydeDCHU.dll SHA-256 5bc9d882… / 两个导出函数 / 2 路风扇` 全部匹配时允许写入；其他硬件/版本保持只读。DLL 哈希不匹配时不会加载该 DLL。
+- **协议限制**：已验证协议没有“控制所有者”查询寄存器；恢复固件的读回确认只证明命令被接受且设备仍可读，不宣称排他控制。`0x0D` / `0x0C` / `0x04` / `0x69` 之外的未知接口一律不写。
+- **未数字签名**：本版本 EXE 与安装程序没有代码签名，Windows 可能提示未知发布者；应用内更新会在官方来源 + 同版本 SHA-256 匹配且无无效签名的前提下才启动安装向导，并明确标注未签名状态。
+- **真机验证范围**：本机 HASEE N960SC 上已实测 CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；`0x69` 恢复自动并读回；运行中升级/卸载安全退出；开机自启动注册表；静默启动隐藏窗口与托盘显示。真机长期处于 ≥85°C 高温保护，**未进行低于 100% 的降速写入实测**（由单元测试覆盖）；外部 FnKey 抢写、真实睡眠恢复与恢复失败回读等异常路径仅由单元测试覆盖，未在真机复现。
+- **GitHub Release 更新流程**：已用真实 GitHub API 验证“尚无 Release”状态，并用本地 HTTP 夹具验证下载/进度/哈希/大小/来源/失败清理；正式 Release 发布未获授权，因此尚未进行真实“发布→应用内下载安装”的端到端验证。
+
+## 项目结构
+
+```text
+src/
+  main.rs            进程入口（CLI、单实例、eframe 启动、panic 兜底）
+  lib.rs             库模块聚合
+  cli.rs             --probe / --write-test / --update-check
+  brand.rs           唯一 SVG 源与生成资源的统一引用
+  settings.rs        settings.json、语言/主题、HKCU 自启动
+  single_instance.rs 命名互斥体单实例
+  worker.rs          唯一控制线程：命令串行、1 秒轮询、历史采样、隐藏降频
+  safety/            安全状态机、曲线、全部状态转换
+  hardware/          Clevo DCHU 适配器、协议编解码、门禁、NVML、通用监控
+  update/            GitHub Releases 检查、下载校验、签名状态、启动安装器
+  app/               egui 界面（仪表盘、曲线编辑、设置、主题、托盘信号）
+  tray.rs            tray-icon 托盘菜单与左键显示
+tools/icon-gen/      从 assets/logo.svg 生成 PNG/RGBA/ICO 的唯一工具
+assets/logo.svg      唯一原创 SVG Logo 源（品牌设计）
+assets/generated/    由 icon-gen 生成并校验的 ICO/PNG/RGBA
+installer/           NSIS 图形安装/卸载脚本
+scripts/             本地检查、构建打包、发布脚本
+docs/                规则、产品/技术设计、代码地图、功能地图、todo、发布说明、截图
+```
+
+详细设计见 `docs/design/`；代码与功能索引见 `docs/code-map/INDEX.md`、`docs/flow-map/INDEX.md`；任务与验证证据见 `docs/todo/`。
+
+## 许可证
+
+MIT License（见 `LICENSE`）。

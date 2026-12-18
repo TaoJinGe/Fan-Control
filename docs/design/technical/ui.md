@@ -1,0 +1,67 @@
+# 界面、品牌与国际化（已实现）
+
+## 1. 技术栈与窗口
+
+- `eframe 0.31.1` / `egui 0.31.1`，显式启用 `glow` 渲染与 `default_fonts`；`egui_plot 0.31.0` 用于趋势图与曲线预览。
+- `src/main.rs`：`NativeOptions` 窗口 1180×820（最小 1024×700）、`centered: true`、`Renderer::Glow`、`vsync: true`、窗口图标 `brand::window_icon()`（由 SVG 生成的 256px RGBA）。标题固定 `Fan-Control`（安装器/退出事件通过它找到窗口）。
+- 图标资源：`src/brand.rs` 嵌入唯一 `assets/logo.svg` 文本及由 `tools/icon-gen` 从该 SVG 生成的 `logo-32/64/256.rgba`、`logo-256.png`、`fan-control.ico`。主界面左上角用 64px 纹理、页脚用 32px、托盘用 32px RGBA、窗口图标用 256px RGBA、EXE/卸载器/快捷方式/安装程序图标用 ICO。**没有任何第二套图案源**；`icon-gen --check` 验证生成物与 SVG 当前内容一致。
+- 构建脚本 `build.rs` 用 `winresource` 将 ICO 与 ProductName/FileDescription/版本写入 EXE 资源（`0.1.0.0`）。
+- 中文字体：从 `C:\Windows\Fonts` 依次尝试 `msyh.ttc/msyh.ttf/simhei.ttf/Deng.ttf/simsun.ttc`，找不到时回退 `segoeui.ttf` 与 egui 默认字体；字体数据不随仓库分发（读取失败时中文可能显示缺字）。
+
+## 2. 视图与布局
+
+`src/app/mod.rs` 管理 `View::{Dashboard, Curve, Settings}`：
+
+- 顶部栏：Logo + “Fan-Control / 风扇控制 · 硬件监控” + 状态 pill（高温保护/硬件自动/手动控制/温度曲线/故障回退）+ 导航（监控/温度曲线/设置）+ “收起到托盘”按钮。
+- 底部状态栏：小号 Logo、`Fan-Control v0.1.0`、遥测状态点、适配器·机型、后台轮询/隐藏不重绘提示。
+- 中央：`ScrollArea`（自动收缩关闭）承载所选视图；`warning_banner` 显示启动时的设置/托盘警告；退出失败模态窗（`shutdown_modal`）置顶居中。
+
+### 仪表盘（`src/app/dashboard.rs` + `charts.rs`）
+
+- 三张概览卡：CPU 温度、GPU 温度（大字号，颜色随温度档位：<65 青、65–74 暖白/深琥珀、75–84 琥珀、≥85 红）、系统内存（自绘进度条）。
+- 控制条：三态模式按钮（硬件自动/手动控制/温度曲线，选中态强调色填充）、“重试恢复固件自动”（仅 Fault 可恢复时）、右侧安全下限百分比；下方状态行显示 `action_error` → `last_error` → `notice`（错误红色）。
+- 高温保护/Fault 警示条：`protection_latched` 或 `Fault` 时显示；已确认两路 100% 才显示“两路已满转”；未确认则如实显示“尚未确认全部满转”，不谎报。
+- 风扇卡片：按通道等宽 `ui.columns(2)`（每行最多 2 张）；显示通道号、CPU/GPU 风扇名、通道温度、270° 自绘圆弧仪表（占空比）+ 中心百分比、实际 RPM、实际占空比、每路独立滑块/提示。
+  - 仅 Manual 且 `can_adjust` 时滑块启用，范围 `floor..=100`，松开（`drag_stopped`）或键盘改变时发送 `SetTargets`；Auto 显示实际占空比并提示切换；Curve 显示曲线目标；Protect/Fault 禁用并显示锁定/故障提示。
+  - `manual_targets` 在首次取得通道数据或刚切到 Manual 时同步自 `SafetySnapshot.targets`，并始终按 `floor_percent` 钳制；下限升高后与引擎自动提升结果一致。
+- 只读卡片：无通道时显示原因与“不会写入未知硬件接口”。
+- 趋势图：`Plot::new("fc_trend_temperature")` 132px 高（CPU 青、GPU 琥珀，图例不重复）；`Plot::new("fc_trend_rpm")` 118px 高（每路一条线，颜色表 8 色）；两图横轴 0..max(60, 最新秒数) 向左保留最近 120 秒；每 1 秒采样一次，仅追加真实遥测有效/只读新鲜样本（Clevo 读取失败时不追加旧值）。图表底色/图例使用主题 `plot_bg/plot_faint`，`show_grid`、`allow_drag/zoom/scroll=false`。
+
+### 温度曲线页（`src/app/curve_view.rs`）
+
+左：egui_plot 曲线预览（20–95°C、0–100%；每 1°C 采样求值折线；节点圆点；当前最高温竖线 + 当前求值点；顶部“当前温度 → 曲线输出% → 实际目标%”）；右：`Grid` 节点表（序号、`DragValue` 温度 20–95°C / 百分比 0–100%、“×”删除，最少 2 个）；“＋ 添加节点”（在最大温度间隙中点插入，≤12 个）；“恢复默认”；“仅保存曲线”（保存 settings + `SetCurve`）；“启用温度曲线 / 更新并应用曲线”（`can_curve` 时可用，保存并 `EnableCurve`）。编辑后 `normalize_curve` 自动排序去重。错误/成功提示条使用主题 danger/good 背景。
+
+### 设置页（`src/app/settings_page.rs`）
+
+顺序：启动行为（开机自启动 / 静默启动自绘开关 + 说明）→ 界面语言（简体中文 / English）→ 外观主题（浅色·白天 / 深色·夜晚，当前选中高亮，说明默认亮色）→ 版本与更新 → 硬件与安全信息。每个切换/保存立即持久化 `settings.json`；`settings_message` 显示成功/失败。开机自启动写入注册表成功后再保存设置，保存失败回滚注册表；静默启动仅保存设置。
+
+### 版本与更新状态机（`src/app/update_ui.rs`）
+
+`UpdateUi` 维护 `Idle/Checking/NoRelease/UpToDate{latest}/Available(CheckOutcome)/Downloading{outcome,received,total}/Verifying(outcome)/InstallerLaunched{version,signature}/Failed{message}`，后台线程通过 mpsc 发送 `CheckDone / Progress / Downloaded`；`poll()` 在 `App::update` 每帧调用。点击“检测更新”或“安装更新”后 `ctx.request_repaint()`；下载线程约每 120ms/256KiB 发送一次进度；Downloaded(Ok) 时 UI 线程调用 `launch_installer` 并经 ShellExecuteW runas 弹出安装向导。`InstallerLaunched` 明确显示签名状态（Valid 或 Unsigned 说明）。状态条显示版本号、更新说明（可滚动）、安装包文件名/大小、进度条与字节数。
+
+## 3. 主题（默认亮色）
+
+`src/app/theme.rs` 定义 `Palette` 两套语义色：`DARK` 与 `LIGHT`（默认）。`ACTIVE: Cell<Palette>` 线程局部保存当前调色板；所有界面只使用 `bg()/panel()/card()/border()/text()/muted()/faint()/accent()/accent_dark()/warn()/danger()/good()/nav_selected_bg()/control_bg()/danger_bg()/good_bg()/warn_bg()/toggle_off()/knob()/plot_bg()/plot_faint()/accent_text_on()`。
+
+- 亮色（默认·白天）：`bg #F0F5F8` 浅蓝灰、`panel/card #FFFFFF`、`border #C8D9E2`、`text #102630`、`muted #4E6874`、`accent #0489A0`（白字对比）、`warn #B06806`、`danger #C43636`、`good #128256`、`control_bg #F0F7FA`、`nav_selected_bg #DEF4F8`、`danger_bg #FDEDED`、`good_bg #E7F7F1`、`warn_bg #FFF6E0`。
+- 深色（夜晚）：原深海蓝设计（bg #070F15、card #0D1E27、accent #37D6EB 等）。
+- `theme::install(ctx, mode)` 首次安装字体并应用主题；`theme::apply(ctx, mode)` 可运行时切换。为避免 eframe 系统主题影响，自定义 Visuals 同时写入 `set_visuals_of(Theme::Light)` 与 `set_visuals_of(Theme::Dark)`，并设置 `ThemePreference`；`strong()` 文本颜色依赖 `widgets.active.fg_stroke`，因此 active 前景固定为正文色，强调填充按钮（`action_button(primary)`、模式/语言/主题按钮）显式设置 `accent_text_on()`。
+- 持久化：`settings.theme: ThemeMode`（`light`/`dark`，默认 `light`）；`Settings::default()` 与旧版 settings.json 缺失该字段时均回退 Light（schema v2）。`App::set_theme` 立即 `theme::apply` + `save_settings` + 重绘。
+- Windows 设置页“外观主题”按钮：`浅色 · 白天`（默认选中）/`深色 · 夜晚`，切换即时生效并保存。
+
+## 4. 托盘与后台
+
+- `src/tray.rs`：`tray-icon 0.24.2`；`TrayIconEvent` 左键/双击→`show`；`MenuEvent` 菜单项 id `fan-control.show/settings/exit`；菜单文案中英双语（按启动时语言）。三个回调均设置 `TraySignals` 原子标志、调用 `ctx.request_repaint()`，并调用 `app::wake_hidden_window()`。
+- **隐藏窗口唤醒**：winit 对隐藏窗口的 `request_redraw` 不产生 `RedrawRequested`（实测 `ctx.request_repaint()` 无法唤醒）。因此托盘/退出事件在请求重绘后调用 `wake_hidden_window()`：`FindWindowW(null, "Fan-Control")` → `ShowWindow(hwnd, SW_SHOWNOACTIVATE)`，让窗口短暂可见以触发一次 update；update 读取标志后显示界面或走安全退出屏障。正常托盘驻留不会主动显示窗口。
+- **隐藏不渲染**：`App::update` 处理关闭请求/托盘信号/外部退出/更新轮询后，若 `!visible` 直接 return；不调用 `request_repaint_after`。可见时每 200ms 请求重绘以读取 worker 快照。静默启动时 `ViewportBuilder::with_visible(false)` 被 eframe 首帧后强制显示覆盖，故 `App::new` 首帧再发送 `ViewportCommand::Visible(false)`，实测窗口真正隐藏。
+- 托盘/静默/退出/单实例细节见 `system.md`。
+
+## 5. 国际化
+
+`src/app/i18n.rs::t(lang, zh, en)` 对静态 UI 文案提供简体中文/English 两套；默认语言由 settings.language → 安装器写入的 `HKCU\Software\Fan-Control\Language` → 系统 UI 语言（2052 中文，其余英文）决定。设置页可切换并持久化。**已知边界**：引擎/硬件/更新错误等技术诊断文本保持中文，英文界面下仍可能出现中文诊断详情。
+
+## 6. 本地视觉验收
+
+- 使用应用内截图环境变量（仅开发测试）：`FAN_CONTROL_START_VIEW=dashboard|curve|settings`、`FAN_CONTROL_SCREENSHOT_PATH=<png>`、`FAN_CONTROL_SCREENSHOT_DELAY_MS`（可选 `KEEP_OPEN`）。`App::update` 到期发送 `ViewportCommand::Screenshot(UserData)`，在 `Event::Screenshot` 回调中把 `ColorImage` 编码为 PNG 保存；默认随后 `attempt_exit` 走安全退出（实测可退出并恢复自动）。不依赖前台窗口/屏幕捕获，避免干扰用户。
+- 已生成并检查：`docs/images/dashboard-light.png`、`dashboard-dark.png`、`curve-light.png`、`settings-light.png`、`settings-dark.png`（亮色默认与深色持久化加载均验证；中文/English 切换早期通过真实点击验证并保存 `language=en-US`，随后回切中文）。安装向导截图见 `update-installer.md`。
+- 真机实测时设备温度 87–90°C，处于高温保护：滑块禁用、保护横幅、实际 90%/100% 占空比、两路 RPM 真实变化均显示正确；未在真机界面点击“手动控制/启用曲线”写入（因保护拒绝；手动/曲线界面行为由引擎单测覆盖）。在用户正在使用桌面的情况下，后续未再使用真实鼠标输入；主题切换按钮的点击路径未再次自动点击验证（但 `theme::apply` 由亮/暗两种持久化设置的启动截图验证，按钮调用 `App::set_theme` 与语言按钮同一模式）。
