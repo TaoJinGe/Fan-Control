@@ -2,7 +2,7 @@
 
 Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**的风扇控制与硬件温度监控软件。使用 Rust 与 egui/eframe + glow 原生绘制，不依赖 Electron、Tauri、Wails 或 WebView2。
 
-> 当前状态：v0.1.0 候选版本，本地开发与验证已完成；尚未创建 GitHub Release（正式发布需独立授权）。
+> 当前状态：**v0.1.0 已正式发布** — [GitHub Releases v0.1.0](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.1.0)（2026-12-18）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
 
 ![Fan-Control 亮色主题（默认）监控界面](docs/images/dashboard-light.png)
 
@@ -58,7 +58,7 @@ Fan-Control.exe --version | --help
 cargo test --locked          # 69 个单元测试：协议、门禁、状态机、设置、更新校验
 .\scripts\check.ps1          # 图标一致性 + fmt + clippy + 测试 + 敏感 token 模式扫描
 .\scripts\build.ps1          # 完整检查 + release 构建 + NSIS 安装包 + dist/SHA256SUMS.txt
-.\scripts\release.ps1        # 仅预检构建；不会发布（真正的发布需要 -Publish 与明确授权）
+.\scripts\release.ps1        # 默认仅预检构建；发布需显式 -Publish 与独立授权
 ```
 
 `scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.1.0.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.1.0.md`。
@@ -77,7 +77,7 @@ cargo test --locked          # 69 个单元测试：协议、门禁、状态机�
 - **协议限制**：已验证协议没有“控制所有者”查询寄存器；恢复固件的读回确认只证明命令被接受且设备仍可读，不宣称排他控制。`0x0D` / `0x0C` / `0x04` / `0x69` 之外的未知接口一律不写。
 - **未数字签名**：本版本 EXE 与安装程序没有代码签名，Windows 可能提示未知发布者；应用内更新会在官方来源 + 同版本 SHA-256 匹配且无无效签名的前提下才启动安装向导，并明确标注未签名状态。
 - **真机验证范围**：本机 HASEE N960SC 上已实测 CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；`0x69` 恢复自动并读回；运行中升级/卸载安全退出；开机自启动注册表；静默启动隐藏窗口与托盘显示。真机长期处于 ≥85°C 高温保护，**未进行低于 100% 的降速写入实测**（由单元测试覆盖）；外部 FnKey 抢写、真实睡眠恢复与恢复失败回读等异常路径仅由单元测试覆盖，未在真机复现。
-- **GitHub Release 更新流程**：已用真实 GitHub API 验证“尚无 Release”状态，并用本地 HTTP 夹具验证下载/进度/哈希/大小/来源/失败清理；正式 Release 发布未获授权，因此尚未进行真实“发布→应用内下载安装”的端到端验证。
+- **GitHub Release 更新流程**：真实 GitHub API 与应用更新库已验证已发布 Release —— `--update-check` 识别最新正式版 v0.1.0 为“已是最新正式版本”；更新库完成检测、流式下载 2,681,210 字节、文件大小/SHA256SUMS/SHA-256 校验与签名状态检查（`SignatureStatus::Unsigned`）。本地 HTTP 夹具覆盖成功/进度/哈希不匹配/大小不符/缺校验/非可信来源/启动前篡改拒绝；GitHub Actions CI 与 Release 工作流均运行成功。以“更新到更新版本（v0.1.0→更高版本）”为前提的应用内点击安装向导交互尚无真实新版本可端到端验证。
 
 ## 项目结构
 

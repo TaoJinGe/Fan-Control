@@ -12,8 +12,8 @@ API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/rel
 状态变化：Idle→Checking→Available（有新正式版且展示 installer/checksums 信息）/UpToDate/NoRelease/Failed；仅 available 且 installable 时“安装更新”按钮可用；非正式、draft、prerelease、非法资产 URL 被拒绝/忽略
 关联功能：UPD_DOWNLOAD_002、UPD_INSTALL_003、UI_SETTINGS_003、INST_BUILD_004
 风险等级：中（更新源信任）
-验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（17 个更新测试之一）；真实 `--update-check` 与真实 GUI 点击：GitHub 返回无 Release → `NoRelease` 文案“GitHub Releases 上还没有正式发布版本”；未发布正式版故 Available/UpToDate 分支仅单测（无法真实触发）
-状态：已实现，真实 API `NoRelease` 已验证；正式发布场景未授权未验证
+验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（17 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 正式 Release `v0.1.0` 发布后，`dist/Fan-Control.exe --update-check` 实测返回最新正式版 `v0.1.0`、状态“已是最新正式版本”（`available=false`）；有更高版本时的 `Available` 分支仍仅由单测/夹具覆盖
+状态：已实现；真实 API 的 `NoRelease` 与 `UpToDate`（v0.1.0）均已验证；`Available`（有更新的更高版本）真机 UI 场景未验证
 
 FLOW_ID：UPD_DOWNLOAD_002
 功能名称：下载并校验更新安装包（进度/大小/SHA-256/来源/签名状态）
@@ -27,8 +27,8 @@ API/服务端入口：`GET` 同 Release 的 `SHA256SUMS.txt`（≤128KiB）与 `
 状态变化：Available→Downloading{received,total}（约每120ms/256KiB 进度）→Verifying→（Ok）触发 UPD_INSTALL_003 /（Err）Failed；进度条真实字节/百分比；缺校验条目/大小不符/哈希不符/非可信 URL/HTTP 错误/无效签名均失败且无残留
 关联功能：UPD_CHECK_001、UPD_INSTALL_003
 风险等级：高（下载执行链路的完整性/可信性）
-验证方式：本地 HTTP 夹具测试：成功下载进度/最终哈希/无 part、哈希不匹配、大小不匹配、缺校验条目、不可信前缀、启动前篡改拒绝；`--update-check` 真实 API NoRelease；真实 Release 下载未授权未验证；Authenticode 测试验证当前测试 EXE 返回 Unsigned/Valid 且不 panic
-状态：已实现，夹具/单测验证；真实 Release 未验证
+验证方式：本地 HTTP 夹具测试：成功下载进度/最终哈希/无 part、哈希不匹配、大小不匹配、缺校验条目、不可信前缀、启动前篡改拒绝；Authenticode 测试验证当前测试 EXE 返回 Unsigned/Valid 且不 panic。2026-12-18 真实 Release `v0.1.0` 下载验证（临时示例，未提交）：从 GitHub 下载安装包 2,681,210 字节到临时目录，SHA-256 与官方清单一致（`a16e5b2f…d214`），签名状态 Unsigned，记录进度事件并输出 `LIVE_UPDATE_VERIFY_OK`
+状态：已实现；夹具/单测通过，真实 Release 的下载/校验已验证；真实更高版本触发的设置页点击下载 UI 流程未验证
 
 FLOW_ID：UPD_INSTALL_003
 功能名称：启动已校验的安装向导（再次校验 + UAC/ShellExecute）
@@ -42,5 +42,5 @@ API/服务端入口：不适用（本地安装程序）
 状态变化：Verifying→InstallerLaunched（显示 Valid 或 Unsigned 说明）或 Failed（校验/启动失败，不执行安装包）；安装器随后经 `SYS_EXIT_EVENT_008` 请求本应用安全退出并升级
 关联功能：UPD_DOWNLOAD_002、SYS_EXIT_EVENT_008、INST_UPGRADE_002
 风险等级：高（执行安装程序的最后门禁）
-验证方式：单测 `launch_refuses_tampered_file_before_shell_execute`；正常启动安装器的真实调用因无 Release 仅由 GUI 安装测试间接验证 ShellExecute 可用；未在应用内真实触发“检测到更新→下载→校验→弹安装向导”
-状态：已实现，前置校验单测验证；应用内真实更新安装流程未授权未验证
+验证方式：单测 `launch_refuses_tampered_file_before_shell_execute`；正常启动安装器的真实调用仅由 GUI 安装器测试间接验证 ShellExecute 可用；真实 Release 当前版本无可用更新，未在应用内真实触发“检测到更新→下载→校验→点击安装→UAC→弹安装向导”
+状态：已实现，前置校验单测验证；应用内真实更新安装流程（有更高版本时）仍待验证

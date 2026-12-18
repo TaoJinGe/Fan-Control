@@ -57,5 +57,5 @@ API/服务端入口：`https://api.github.com/repos/TaoJinGe/Fan-Control/release
 状态变化：check 失败即停止→不打包；构建成功→sha256 清单；release.ps1 无 `-Publish` 仅预检不发布；`-Publish` 要求干净 main==origin/main、tag 不存在，成功后上传4资产并校验远程
 关联功能：UPD_CHECK_001、UPD_DOWNLOAD_002、INST_INSTALL_001
 风险等级：高（发布动作不可逆；工作流有 contents:write）
-验证方式：本机 `powershell -File scripts/build.ps1` 全量通过（icon check、fmt、clippy 0 警告、69 tests、token 扫描无命中、release 构建、makensis、SHA256SUMS）；`release.ps1` 未运行（避免未经授权发布）；GitHub Actions 工作流未实际运行（未推送）；产物 SHA-256 记录于 build-release.md
-状态：已实现，本地全量构建打包已验证；CI/发布未运行（未授权）
+验证方式：本机 `powershell -File scripts/build.ps1` 全量通过（icon check、fmt、clippy 0 警告、69 tests、token 扫描无命中、release 构建、makensis、SHA256SUMS）；用户授权后 `release.ps1 -Publish` 成功完成构建/打标签/推送，但创建 Release 的 REST 调用因 PS 5.1 JSON 编码问题失败，随后 tag 触发 `release.yml` 成功创建 Release 并上传 4 资产；CI run `50215613065` 与 Release run `50215734920` 均 success；`release.ps1` 已修复（curl.exe + UTF-8 JSON，语法解析通过，修复版未再次发布）；本地 `dist/` 与官方 Release 资产 SHA-256 记录于 build-release.md
+状态：已实现；本地全量构建、CI/Release Actions 与正式发布 v0.1.0 均已验证；修复后的 `release.ps1 -Publish` 未再次运行（同版本会按设计拒绝）

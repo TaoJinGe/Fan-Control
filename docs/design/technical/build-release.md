@@ -12,10 +12,23 @@
 
 - `scripts/check.ps1`：读取 Cargo.toml 的 SemVer 版本并检查 `docs/releases/vX.Y.Z/README.md` 存在 → `cargo run --manifest-path tools/icon-gen/Cargo.toml -- --check`（生成物与 SVG 一致性）→ `cargo fmt --check` → `cargo clippy --lib --bins --locked -- -D warnings` → `cargo test --locked` → 扫描工作区中典型 token/私钥模式（排除 .git/target/dist/.tmp/二进制等）→ 打印 git 变更数量。全部通过才继续。
 - `scripts/build.ps1 [-SkipTests]`：调用 check（或只检查图标）→ `cargo build --release --locked --bin Fan-Control` → 复制 `target/release/Fan-Control.exe` 到 `dist/Fan-Control.exe` → 调 `makensis /DVERSION=<ver> installer/Fan-Control.nsi` → 生成 `dist/SHA256SUMS.txt`（`<sha256小写>  <filename>` 两行：绿色版 exe 与安装包）→ 复制 `docs/releases/vX.Y.Z/README.md` 到 `dist/RELEASE_NOTES-vX.Y.Z.md` → 打印产物大小与校验和。可重复执行，幂等覆盖 dist。
-- `scripts/release.ps1`：**默认仅预检构建（无 -Publish）**：校验版本/发布说明、运行 build.ps1，打印“Nothing was published”。只有显式 `-Publish` 才：要求工作区干净、分支 main、本地 HEAD == origin/main、tag/Release 尚不存在 → build.ps1 → 创建注释标签 `vX.Y.Z` 并推送 → 用现有 git credential（仅在内存中读取，绝不打印/写文件）调 GitHub REST API 创建正式 Release（body 取 `docs/releases/vX.Y.Z/README.md`）→ 上传安装包/绿色 exe/SHA256SUMS.txt/RELEASE_NOTES → 查询 Release 校验 tag/非 draft/资产名与大小。发布失败保留本地标签与真实进度。**本次开发未运行 -Publish，也未创建 tag 或 Release。**
+- `scripts/release.ps1`：**默认仅预检构建（无 -Publish）**：校验版本/发布说明、运行 build.ps1，打印“Nothing was published”。只有显式 `-Publish` 才：要求工作区干净、分支 main、本地 HEAD == origin/main、tag/Release 尚不存在 → build.ps1 → 创建注释标签 `vX.Y.Z` 并推送 → 用现有 git credential（仅在内存中读取，绝不打印/写文件）调 GitHub REST API 创建正式 Release（body 取 `docs/releases/vX.Y.Z/README.md`）→ 上传安装包/绿色 exe/SHA256SUMS.txt/RELEASE_NOTES → 查询 Release 校验 tag/非 draft/资产名与大小。发布失败保留本地标签与真实进度。**v0.1.0 曾在用户明确授权后运行一次 `-Publish`：构建、打标签、推送成功；创建 Release 时因 Windows PowerShell 5.1 的 JSON 序列化/编码问题失败，随后标签触发 `release.yml` 成功创建正式 Release。** 交付前已修复脚本并做语法校验：发布说明读为字符串、JSON 以 UTF-8 无 BOM 临时文件交给 `curl.exe --data-binary @file` 提交，资产同样用 `curl.exe` 上传并检查 HTTP 状态。修复版未再执行 `-Publish`（同版本 Release 已存在，按设计会被拒绝）。
 - `.github/workflows/ci.yml`：push main、PR、手动触发；windows-latest；checkout、rust stable+rustfmt+clippy、`choco install nsis`、图标 check、fmt、clippy `-D warnings`、test、`./scripts/build.ps1 -SkipTests`、上传 dist artifact。
 - `.github/workflows/release.yml`：仅 push tag `v*`；校验 tag == Cargo.toml version 且 `docs/releases/<tag>/README.md` 存在；`./scripts/build.ps1` 全量检查/构建；`gh release create <tag> <4 assets> --title ... --notes-file ... --verify-tag`；`gh release view` 校验非 draft/prerelease 且四个资产存在。**触发此工作流即正式发布，需独立授权。**
-- 未在 GitHub Actions 上实际运行工作流（业务代码尚未获准提交/推送）；脚本已在本机以等价命令完整执行验证。
+- **GitHub Actions 实际运行（2026-12-18，用户授权提交/推送/发布后）**：CI run `50215613065`（push main）success；Release run `50215734920`（push tag `v0.1.0`）success，由该 run 的 `gh release create` 创建正式 Release。Actions 构建的 `Fan-Control-Setup-0.1.0.exe`、`Fan-Control.exe` 与本机 `dist/` 哈希不同（各自独立构建均有效），以 Release 上的 `SHA256SUMS.txt` 为准。
+
+### 已发布的官方资产（Actions 构建，Release `v0.1.0`，tag 指向 `4bc49d1`）
+
+| 资产 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control-Setup-0.1.0.exe` | 2,681,210 | `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214` |
+| `Fan-Control.exe` | 6,593,024 | `59080877dbac8307c80446e6aa154e77f8af142981501502841eaba7d82a5c7d` |
+| `SHA256SUMS.txt` | 176 | — |
+| `RELEASE_NOTES-v0.1.0.md` | 5,895 | — |
+
+下载 Release 资产后已本地复算哈希并与 `SHA256SUMS.txt` 核对一致。Release URL：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.1.0>。
+
+发布后已通过 GitHub REST API 将 Release body 更新为与 `docs/releases/v0.1.0/README.md` 一致的正式发布说明（去除“发布前准备”旧句），并用更新后的说明文件替换了旧的 `RELEASE_NOTES-v0.1.0.md` 资产（旧资产 5,311 字节 → 新资产 5,895 字节）。标签 `v0.1.0` 未移动；EXE/安装包/SHA256SUMS 资产未改动。
 
 ## 3. 本机最终构建结果（2026-12-18，scripts/build.ps1 通过）
 
@@ -30,6 +43,7 @@
 | `RELEASE_NOTES-v0.1.0.md` | 5,253 | — |
 
 - 安装包（NSIS LZMA 压缩）约为绿色 exe 的 40.7%；exe 未做 UPX 等额外压缩。安装包与 exe 均未数字签名。
+- 以上为本机 `dist/` 构建；正式发布资产为 Actions 构建，见上表（两者哈希不同属于正常现象）。
 
 ## 4. 性能与功能实测（release 构建，HASEE N960SC / i5-10400 / 48GB / Win10 19045，2026-12-18）
 
@@ -48,10 +62,11 @@
 
 ## 5. 构建/测试边界与剩余风险
 
-- 真机（HASEE N960SC）验证：CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；0x69 恢复自动并读回；运行中安全退出（事件/安装器路径）；托盘左键显示、收起到托盘隐藏；开机自启动注册表；静默启动隐藏；安装/升级/卸载；应用内“检测更新”在真实 GitHub API 上的 `NoRelease` 响应。
-- **未真机验证**：低于 100% 的风扇降速写入（高温保护期间禁止降速；由状态机测试与编码往返测试覆盖）；真实 FnKey 抢写/睡眠恢复/恢复失败；非 Clevo 适配器硬件写入（架构上未提供）；真实发布→应用内检测到新版本→下载→校验→安装向导完整链路（Release 未授权发布；下载/校验由本地夹具测试覆盖）；托盘右键菜单项与系统关机路径；UAC 以标准用户交互流程；GitHub Actions 云端运行。
+- 真机（HASEE N960SC）验证：CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；0x69 恢复自动并读回；运行中安全退出（事件/安装器路径）；托盘左键显示、收起到托盘隐藏；开机自启动注册表；静默启动隐藏；安装/升级/卸载；应用内 `--update-check` 在真实 GitHub API 上识别已发布的最新正式版 v0.1.0（`available=false`）。
+- **真实更新链路已验证（不启动安装向导）**：用临时示例程序对当前正式 Release `v0.1.0` 执行 `download_and_verify`，从 GitHub 真实下载 2,681,210 字节安装包，校验 `sha256=a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`、`signature=Unsigned`，记录进度事件并输出 `LIVE_UPDATE_VERIFY_OK`。该临时示例未提交（仅用于本地验证）。
+- **未真机验证**：低于 100% 的风扇降速写入（高温保护期间禁止降速；由状态机测试与编码往返测试覆盖）；真实 FnKey 抢写/睡眠恢复/恢复失败；非 Clevo 适配器硬件写入（架构上未提供）；**有更高版本可用时**设置页“检测更新→下载→点击安装→UAC→安装向导”的 UI 交互（本地夹具覆盖下载/校验/启动前再校验；真实 Release 的当前版本没有可用更新）；托盘右键菜单项与系统关机路径；UAC 以标准用户交互流程；GitHub Release 工作流的后续版本再次运行（v0.1.0 已成功运行一次）。
 - 代码签名证书未提供：EXE/安装程序未签名；应用内更新只接受官方来源 + 同 Release SHA-256 + 大小 + 无无效 Authenticode 签名，并在 UI 明确“未签名”。
-- 未执行：业务代码 git 提交/推送、标签、GitHub Release 发布（均需独立授权）。当前所有业务变更仅保存在本地工作区。
+- 业务代码已按用户授权提交并推送到 `origin/main`（`4bc49d1`）；标签 `v0.1.0` 已推送并保持不可变；正式 Release 与 Actions 构建产物已发布。后续发布必须重新获得独立授权。
 
 ## 6. 源码行数与职责例外（2026-12-18 实测）
 

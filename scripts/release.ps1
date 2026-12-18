@@ -54,7 +54,9 @@ if ($existingRelease) { throw "Release $tag already exists; refusing to overwrit
 if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw 'build.ps1 failed' }
 
 $notesPath = "docs/releases/$tag/README.md"
-$notes = Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8
+# Cast to plain string: Windows PowerShell 5.1 otherwise serializes Get-Content's
+# PSObject wrapper instead of a JSON string.
+$notes = [string](Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8)
 git tag -a $tag -m "Fan-Control $tag"
 if ($LASTEXITCODE -ne 0) { throw 'git tag failed' }
 git push origin "refs/tags/$tag"
@@ -71,8 +73,19 @@ $headers = @{
     'X-GitHub-Api-Version' = '2022-11-28'
 }
 
+# Use curl.exe with a UTF-8 JSON file for the POST body: Windows PowerShell 5.1
+# otherwise re-encodes non-ASCII Chinese release notes or wraps them as PSObject.
 $payload = @{ tag_name = $tag; name = "Fan-Control $tag"; body = $notes; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
-$release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/releases" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($payload))
+$payloadPath = Join-Path ([IO.Path]::GetTempPath()) "fan-control-release-$version.json"
+[IO.File]::WriteAllText($payloadPath, $payload, [Text.UTF8Encoding]::new($false))
+try {
+    $releaseJson = & curl.exe -sS -X POST -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -H 'Content-Type: application/json; charset=utf-8' --data-binary "@$payloadPath" "https://api.github.com/repos/$repo/releases"
+    if ($LASTEXITCODE -ne 0) { throw 'curl.exe failed to create the GitHub Release' }
+    $release = $releaseJson | ConvertFrom-Json
+    if (-not $release.id) { throw "GitHub Release create failed: $releaseJson" }
+} finally {
+    Remove-Item -LiteralPath $payloadPath -ErrorAction SilentlyContinue
+}
 Write-Host "Release created: $($release.html_url)"
 
 $assets = @(
@@ -83,8 +96,12 @@ $assets = @(
 )
 foreach ($asset in $assets) {
     $leaf = Split-Path -Leaf $asset
+    $assetArg = $asset.Replace('\', '/')
     $uploadUrl = "https://uploads.github.com/repos/$repo/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($leaf))"
-    $uploaded = Invoke-RestMethod -Method Post -Uri $uploadUrl -Headers $headers -ContentType 'application/octet-stream' -InFile $asset
+    $uploadJson = & curl.exe -sS -X POST -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -H 'Content-Type: application/octet-stream' --data-binary "@$assetArg" $uploadUrl
+    if ($LASTEXITCODE -ne 0) { throw "curl.exe failed to upload $leaf" }
+    $uploaded = $uploadJson | ConvertFrom-Json
+    if (-not $uploaded.id) { throw "Asset upload failed for $leaf : $uploadJson" }
     Write-Host "  uploaded $leaf ($($uploaded.size) bytes)"
 }
 

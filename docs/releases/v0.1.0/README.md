@@ -1,6 +1,6 @@
 # Fan-Control v0.1.0 更新说明
 
-首个公开候选版本：Rust + egui 原生桌面风扇控制与硬件温度监控软件。
+发布日期：2026-12-18。首个公开正式版本：Rust + egui 原生桌面风扇控制与硬件温度监控软件。
 
 ## 新增
 
@@ -27,13 +27,13 @@
 
 ## 下载（Windows x64）
 
-- **推荐：** `Fan-Control-Setup-0.1.0.exe` — NSIS 图形安装向导，约 2.6 MB（压缩后）。
-- `Fan-Control.exe` — 单文件绿色版（约 6.3 MB），不需要安装运行库。
-- `SHA256SUMS.txt` — 上述两个可执行文件的 SHA-256 校验和。
-- `RELEASE_NOTES-v0.1.0.md` — 本更新说明。
+- **推荐：** [`Fan-Control-Setup-0.1.0.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.1.0/Fan-Control-Setup-0.1.0.exe) — NSIS 图形安装向导，2,681,210 字节；SHA-256 `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`。
+- [`Fan-Control.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.1.0/Fan-Control.exe) — 单文件绿色版，6,593,024 字节；SHA-256 `59080877dbac8307c80446e6aa154e77f8af142981501502841eaba7d82a5c7d`。
+- [`SHA256SUMS.txt`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.1.0/SHA256SUMS.txt) — 上述两个可执行文件的 SHA-256 校验和。
+- [`RELEASE_NOTES-v0.1.0.md`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.1.0/RELEASE_NOTES-v0.1.0.md) — 本更新说明。
 
-正式 Release 发布后，请从唯一官方渠道 <https://github.com/TaoJinGe/Fan-Control/releases> 下载。
-本文件在 v0.1.0 正式发布前已准备；在获得正式发布授权前，仓库不会创建 v0.1.0 标签或 Release。
+唯一官方发布渠道：<https://github.com/TaoJinGe/Fan-Control/releases>（正式 Release：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.1.0>，标签 `v0.1.0` → 提交 `4bc49d13f5a71d0005e18e017a870ae4c6c5ae09`）。
+安装包与程序未进行数字签名（Windows 可能提示未知发布者），请以官方 Release 附件与 `SHA256SUMS.txt` 核对。
 
 ## 安装
 

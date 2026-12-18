@@ -62,7 +62,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 | `assets/logo.svg` | 唯一原创品牌 SVG 源；`assets/generated/*` 为派生资源（由 `icon-gen --check` 验证一致） |
 | `installer/Fan-Control.nsi` | NSIS 安装/卸载向导（UTF-8 BOM）；见 `update-installer.md` |
 | `scripts/{check,build,release}.ps1` | 检查、可重复构建打包、发布（默认仅预检） |
-| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（未授权未触发） |
+| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0 已实际运行：CI run `50215613065`、Release run `50215734920` 均 success） |
 
 ## 4. 关键安全不变量
 
@@ -88,4 +88,4 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 
 - 69 个 `cargo test --lib` 单元测试全部通过：协议编解码 8、门禁 3、安全/曲线 30、设置 8、更新校验/下载 17（含本地 HTTP 夹具）、单实例 1、品牌 1、内存 1 等。
 - 真机只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 真机截图（亮/暗主题、曲线、设置、安装向导）；真实点击自启动/静默/语言/检测更新（在用户占用桌面之前完成）；静默启动隐藏、托盘左键显示、收起到托盘、事件唤醒退出；安装/升级/卸载（静默 + GUI 默认路径）全部实测。
-- 未验证项与剩余风险详见 `build-release.md` 第 5 节与 `docs/todo/005-验收与文档同步.md`；其中正式 Release 端到端更新链路因未获发布授权而未执行。
+- 正式发布与真实更新检查/下载已验证：Release `v0.1.0` 已由 GitHub Actions 构建并发布；`--update-check` 识别最新正式版，临时示例对真实 Release 下载安装包并完成 SHA-256/签名校验（`LIVE_UPDATE_VERIFY_OK`）。未验证项与剩余风险详见 `build-release.md` 第 5 节与 `docs/todo/006-剩余验证与授权事项.md`；其中有更高版本可用时设置页点击安装进入 UAC/NSIS 向导的 UI 交互仍未真机验证。

@@ -15,7 +15,7 @@
   7. 失败路径统一清理 `.part`；返回类型只有成功才包含 `VerifiedInstaller { path, file_name, version, tag, sha256, size, signature }`。
 - 启动 `update::install::launch_installer(&VerifiedInstaller)`：重新检查文件大小与 SHA-256 与校验时一致（防止下载后被替换），再用 `ShellExecuteW(None, "runas", path, ..., SW_SHOWNORMAL)` 弹出 NSIS 向导（触发 UAC；`<=32` 视为失败）。仅由设置页用户点击“安装更新”触发的线程在 `Downloaded(Ok)` 后调用；UI 状态 `InstallerLaunched{version, signature}` 显示安装包是否签名。**下载/校验失败绝不调用**。
 - 信任模型与限制：官方 GitHub Releases HTTPS + 同 Release 校验和 + 文件大小 + 无无效签名；未配置代码签名证书，v0.1.0 构建为未数字签名（`SignatureStatus::Unsigned`）。签名只表示 Authenticode 状态，不替代校验和来源。
-- UI：`src/app/update_ui.rs`（见 `ui.md`）；`--update-check` 实测（2026-12-18）返回“GitHub Releases 尚无正式发布的版本”；因此真实仓库目前 `NoRelease`。**正式 Release 发布未获授权，真实发布→应用内下载安装端到端流程未执行**；下载/校验/失败/签名/启动前再校验由 `src/update/tests.rs` 的本地 HTTP 夹具与单元测试覆盖：
+- UI：`src/app/update_ui.rs`（见 `ui.md`）。正式发布 `v0.1.0` 后，2026-12-18 用 `dist/Fan-Control.exe --update-check` 实测：识别最新正式版 `v0.1.0`，状态为“已是最新正式版本”（`available=false`）；随后用临时示例程序对真实 Release 执行 `download_and_verify`，成功下载并校验官方安装包（2,681,210 字节，SHA-256 `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`，`signature=Unsigned`，含进度事件，输出 `LIVE_UPDATE_VERIFY_OK`）。**有更高版本可用时，设置页下载后点击“安装更新”触发 UAC 与 NSIS 向导的 UI 交互仍未真机验证**；下载/校验/失败/签名/启动前再校验由 `src/update/tests.rs` 的本地 HTTP 夹具与单元测试覆盖：
   - 成功下载：进度事件、最终字节数、SHA-256、文件落盘、无 `.part`、签名状态不得谎报 Valid；
   - 哈希不匹配、大小不匹配、缺安装包校验条目、非可信前缀 → 正确错误类型且无残留安装包/.part；
   - 发行 JSON：正式版本解析、非法 URL 资产被忽略、prerelease/draft/非正式 tag 被拒绝；
@@ -49,6 +49,7 @@
 ## 3. 已验证记录（2026-12-18，本机 Windows 10 x64，管理员 PowerShell）
 
 - 构建：`makensis` 3.13，输出 3 pages/2 language tables；release exe 6,592,512 字节；安装包 2,680,119 字节。
+- 正式 Release（Actions 构建）为 `Fan-Control-Setup-0.1.0.exe` 2,681,210 字节 / SHA-256 `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`；本机 `dist/` 产物为 2,680,119 字节（独立构建，均未签名）。
 - 静默安装到临时目录（`/S /D=<临时目录>\Fan-Control`）：exit 0；`Fan-Control.exe`、`Uninstall.exe` 存在；`HKLM\Software\Fan-Control` InstallDir/Version、卸载项、`HKCU\Software\Fan-Control` Language/InstallerLanguage 正确；桌面与开始菜单快捷方式存在。
 - **运行中静默升级**（先启动已安装 exe，再运行 `/S` 无 `/D`）：安装器读取旧 InstallDir；2.1 秒完成；应用进程退出（收到退出事件并安全退出）；settings.json 哈希前后一致（保留设置）；安装后仍为原目录。
 - **运行中卸载**：先启动已安装 exe，再运行 `Uninstall.exe /S`：exit 0；应用进程退出；安装目录/桌面快捷方式/开始菜单目录/卸载注册表/HKLM/HKCU Fan-Control 键均删除；settings.json 仍存在。
