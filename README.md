@@ -2,17 +2,17 @@
 
 Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**的风扇控制与硬件温度监控软件。使用 Rust 与 egui/eframe + glow 原生绘制，不依赖 Electron、Tauri、Wails 或 WebView2。
 
-> 当前状态：**v0.2.0 已正式发布** — [GitHub Releases v0.2.0](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.2.0)（2026-12-19）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
+> 当前状态：**v0.3.0 已正式发布** — [GitHub Releases v0.3.0](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.0)（2026-12-19）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
 >
-> v0.2.0 修复与改进：高温提示不再阻止手动/曲线控制、手动默认值跟随当前自动转速、统一温度曲线入口、修复 100% 滑块位置、新增可关闭的实时趋势开关。高温提示期间仍保留 40/60/80% 温度档安全下限、读回校验与回退保护；85°C 以上降低转速会减小散热余量，请谨慎验证并观察温度。
+> v0.3.0 更新：窗口可见时每 **0.5 秒**刷新遥测；新增每路**实测最高 RPM 基线**、实测转速占比、滑块旁**预计稳态 RPM**与依据显示、4 秒稳定窗口自学习，以及设置中的校准状态/重置；修复 EC 写入/恢复自动异步生效导致的即时读回误判。详细设计见 `docs/design/technical/fan-speed-calibration.md`。
 
 ![Fan-Control 亮色主题（默认）监控界面](docs/images/dashboard-light.png)
 
 ## 功能
 
 - **硬件自动识别**：读取厂商、机型、BIOS、CPU/GPU 信息，自动识别 Clevo DCHU 适配器与可用风扇通道；未通过写入门禁的设备只读监控，绝不写入未知接口。
-- **实时监控**：CPU / GPU 温度、每路风扇实际 RPM 与占空比、内存使用；NVIDIA GPU 温度另经 NVML 只读读取，通用系统热区作为回退。
-- **独立手动调速**：每路风扇一个滑块；写入后逐通道读回校验，低于安全下限的请求自动提升。
+- **实时监控**：可见时每0.5秒刷新 CPU / GPU 温度、每路风扇实际 RPM 与占空比、内存使用（EC温度原始分辨率1°C，不伪造小数）；趋势图仍每1秒采样。NVIDIA GPU 温度另经 NVML 只读读取，通用系统热区作为回退。
+- **独立手动调速**：每路风扇一个滑块；写入后轮询逐通道读回校验，低于安全下限的请求自动提升。**转速自校准**：以每路实测100%稳态最高RPM为基线，实时显示当前RPM占基线百分比；拖动滑块时显示预计稳态RPM及占最高百分比，并标明实测点/插值/外推/粗估依据；稳定运行4秒后自动学习新档位并保存到 `fan_model.json`（可在设置中重置）。
 - **自定义温度曲线**：按最高通道温度查询折线得到目标转速；节点可增删/编辑，结果受 40/60/80% 温度档安全下限约束；≥85°C 的高温提示不会阻止启用或更新曲线。
 - **实时趋势**：最近 120 秒温度与转速曲线（egui_plot），每 1 秒采样真实硬件读数；可在设置中关闭，关闭后不绘制图表，后台停止历史采样并释放已保存样本。
 - **安全保护**：≥85°C 高温提示锁存（≤80°C 解除，只提示、不阻止切换手动/曲线、不强制 100%）、40/60/80% 分段下限与 3°C 滞回、外部接管回退、连续 3 次读取失败回退、故障锁定、睡眠恢复、退出恢复固件自动并读回确认。手动/曲线仍逐次读回校验；高温下调低转速会降低散热能力，请自行评估风险。
@@ -25,7 +25,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 ## 界面截图
 
-> 以下截图为 **v0.1.0 发布版本**的界面；v0.2.0 的新两态控制条、高温提示文案与趋势开关尚未重新截图。
+> 以下旧表格截图为历史版本；v0.3.0 的转速自校准、0.5s 采样与预计 RPM 界面见下方的 `docs/images/dashboard-calibration-light.png`。
 
 | 亮色（默认） | 深色（设置中切换） |
 | --- | --- |
@@ -33,6 +33,8 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 | ![温度曲线](docs/images/curve-light.png) | ![亮色设置](docs/images/settings-light.png) |
 
 更多截图：`docs/images/`（含深色设置页与安装向导语言/位置/完成页）。
+
+新功能真机截图（v0.3.0，隔离数据目录，自动模式）：`docs/images/dashboard-calibration-light.png` — EC 1°C/0.5s 刷新、实测转速占最高基线百分比、滑块旁预计 RPM 与依据行。
 
 ## 快速开始
 
@@ -59,13 +61,13 @@ Fan-Control.exe --version | --help
 要求：Windows 10/11 x64、Rust stable（MSVC 工具链）、NSIS 3.x（默认安装位置即可），以及 PowerShell 5.1+。
 
 ```powershell
-cargo test --locked          # 76 个单元测试：协议、门禁、状态机、手动基准、滑块范围、趋势采样、设置、更新校验
+cargo test --locked          # 85 个单元测试：协议、门禁、状态机、延迟读回、转速自校准、手动基准、趋势采样、设置、更新校验
 .\scripts\check.ps1          # 图标一致性 + fmt + clippy + 测试 + 敏感 token 模式扫描
 .\scripts\build.ps1          # 完整检查 + release 构建 + NSIS 安装包 + dist/SHA256SUMS.txt
 .\scripts\release.ps1        # 默认仅预检构建；发布需显式 -Publish 与独立授权
 ```
 
-`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.2.0.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.2.0.md`。
+`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.3.0.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.3.0.md`。
 `.github/workflows/ci.yml` 在 push/PR 上执行相同检查；`.github/workflows/release.yml` 仅在推送正式 SemVer 标签 `vX.Y.Z` 时构建并发布 GitHub Release（唯一官方发布渠道）。
 
 ### 更新与安装
@@ -80,8 +82,8 @@ cargo test --locked          # 76 个单元测试：协议、门禁、状态机�
 - **只允许已验证的白名单写入**：仅 `HASEE Computer / N960SC / BIOS 1.07.02THZX / InsydeDCHU.dll SHA-256 5bc9d882… / 两个导出函数 / 2 路风扇` 全部匹配时允许写入；其他硬件/版本保持只读。DLL 哈希不匹配时不会加载该 DLL。
 - **协议限制**：已验证协议没有“控制所有者”查询寄存器；恢复固件的读回确认只证明命令被接受且设备仍可读，不宣称排他控制。`0x0D` / `0x0C` / `0x04` / `0x69` 之外的未知接口一律不写。
 - **未数字签名**：本版本 EXE 与安装程序没有代码签名，Windows 可能提示未知发布者；应用内更新会在官方来源 + 同版本 SHA-256 匹配且无无效签名的前提下才启动安装向导，并明确标注未签名状态。
-- **真机验证范围**：本机 HASEE N960SC 上已实测 CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；`0x69` 恢复自动并读回；运行中升级/卸载安全退出；开机自启动注册表；静默启动隐藏窗口与托盘显示。真机长期处于 ≥85°C，**未进行低于 100% 的降速写入实测**（由单元测试覆盖）；v0.2.0（2026-12-19 发布）的高温提示/手动基准/趋势开关修复仅通过单元测试、构建与 CLI 更新检查，**新版界面未在真机点击或降速**（旧版本进程占用单实例）；外部 FnKey 抢写、真实睡眠恢复与恢复失败回读等异常路径仅由单元测试覆盖，未在真机复现。
-- **GitHub Release 更新流程**：v0.2.0 已由受标签触发的 GitHub Actions 正式发布（CI run `50425829183`、Release run `50426683336`，均 success）。用版本递增前保留的 `Fan-Control 0.1.0` 构建执行 `--update-check` 实测：当前 v0.1.0、最新正式版 v0.2.0、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.2.0.exe`（2,680,425 字节）+ `SHA256SUMS.txt`，并显示完整更新说明；官方 v0.2.0 构建执行 `--update-check` 返回“已是最新正式版本”。官方 v0.2.0 的绿色 exe 与安装包已下载复算 SHA-256，并与 Release `SHA256SUMS.txt` 核对一致；均未数字签名（`SignatureStatus::Unsigned`）。本地 HTTP 夹具覆盖成功/进度/哈希不匹配/大小不符/缺校验/非可信来源/启动前篡改拒绝。**设置页 GUI 的“检测更新→点击安装更新→下载进度→点击安装→UAC→NSIS 向导”整条点击流程未由代理执行**，请按下面的更新步骤在应用内验证。
+- **真机验证范围**：本机 HASEE N960SC 上已实测 CPU/GPU 温度、双风扇 RPM/占空比读取；100% 写入并读回；`0x69` 恢复自动并读回；运行中升级/卸载安全退出；开机自启动注册表；静默启动隐藏窗口与托盘显示。**2026-12-19 在用户明确授权下完成一次 CPU 风扇80%短时写入**（GPU保持100%，温度约87–91°C）：写EC后约0.2s占空比在遥测可见，CPU RPM由约5246降至约4330–4356，稳态模型学习为4344 RPM；恢复自动后约0.3s开始离开手动档位、约2.7s回到接近满转；随后独立探针确认两路100%满转（约5234/5501 RPM）。此次测试发现并修复了EC异步读回/恢复确认问题；未对GPU降速，未进行长期压力/精度误差统计。界面鼠标拖动与外部 FnKey 抢写/真实睡眠恢复/恢复失败等仍未被自动化复现，由单元测试和受控引擎测试覆盖；v0.3.0 顶部状态为应用运行期间截图验证。
+- **GitHub Release 更新流程**：v0.3.0 已由受标签触发的 GitHub Actions 正式发布（CI/Release run 与官方资产哈希见 `docs/design/technical/build-release.md` 最新发布记录）。此前 v0.2.0 的 `--update-check`、官方资产下载复算、SHA-256/大小校验与未签名状态已实测；v0.3.0 的旧版检测/更新检查结果与官方资产核验随后补入。本地 HTTP 夹具覆盖成功/进度/哈希不匹配/大小不符/缺校验/非可信来源/启动前篡改拒绝。**应用内 GUI 点击安装→UAC→NSIS 向导升级流程仍由用户自行验证**。
 
 ## 项目结构
 

@@ -5,9 +5,10 @@ use eframe::egui::{self, Align, Layout, RichText, Stroke};
 use super::i18n::t;
 use super::update_ui::UpdateState;
 use super::{theme, App};
+use crate::fan_model::FAN_MODEL_FILE;
 use crate::settings::{self, Language, ThemeMode};
 use crate::update::{CheckOutcome, SignatureStatus};
-use crate::worker::RuntimeSnapshot;
+use crate::worker::{Command, RuntimeSnapshot};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     let lang = app.language;
@@ -424,6 +425,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     ui.add_space(12.0);
 
     // 4. 硬件与安全信息
+    let mut reset_fan_model = false;
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         section_title(ui, lang, "硬件与安全", "Hardware & safety");
@@ -476,6 +478,64 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
             .color(theme::faint())
             .family(egui::FontFamily::Monospace),
         );
+        let calibration_text = if safety.channels.is_empty() {
+            t(
+                lang,
+                "不适用（未检测到可控风扇通道）",
+                "Not applicable (no controllable fan channels)",
+            )
+            .to_string()
+        } else {
+            (0..safety.channels.len())
+                .map(|i| {
+                    let model = snap.fan_model.channel(i);
+                    let max_rpm = model
+                        .and_then(|m| m.max_rpm)
+                        .map(|r| format!("{} {r} RPM", t(lang, "最高", "max")))
+                        .unwrap_or_else(|| t(lang, "最高待校准", "max pending").to_string());
+                    let anchors = model.map_or(0, |m| m.anchors.len());
+                    format!(
+                        "{} {} {max_rpm} · {} {anchors}",
+                        t(lang, "通道", "CH"),
+                        i + 1,
+                        t(lang, "稳态点", "steady pts")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("；")
+        };
+        info_row(ui, lang, "转速校准", "RPM calibration", &calibration_text);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(theme::action_button(
+                    t(lang, "重置转速校准", "Reset RPM calibration"),
+                    false,
+                ))
+                .clicked()
+            {
+                reset_fan_model = true;
+            }
+            ui.label(
+                RichText::new(format!(
+                    "{}: {}",
+                    t(lang, "转速模型文件", "RPM model file"),
+                    settings::data_dir().join(FAN_MODEL_FILE).display()
+                ))
+                .size(11.0)
+                .color(theme::faint()),
+            );
+        });
+        ui.label(
+            RichText::new(t(
+                lang,
+                "最高基线取实测 100% 稳态的最高 RPM（不是厂商额定值）；其他档位在稳定保持约 4 秒后自动学习，越用越准。",
+                "Max baseline is the highest measured stable RPM at 100% (not a vendor rating); other duty points are learned after about 4 s at steady state.",
+            ))
+            .size(11.5)
+            .color(theme::muted()),
+        );
+        ui.add_space(4.0);
         ui.label(
             RichText::new(t(
                 lang,
@@ -486,6 +546,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
             .color(theme::faint()),
         );
     });
+    if reset_fan_model {
+        app.worker.send(Command::ResetFanModel);
+        app.settings_message = Some((
+            t(
+                lang,
+                "已请求重置转速校准；手动设为 100% 并保持约 4 秒可重新建立最高基线。",
+                "RPM calibration reset requested; hold Manual 100% for about 4 s to learn a new max baseline.",
+            )
+            .to_string(),
+            false,
+        ));
+    }
 }
 
 fn section_title(ui: &mut egui::Ui, lang: Language, zh: &str, en: &str) {

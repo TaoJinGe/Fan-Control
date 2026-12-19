@@ -5,6 +5,7 @@
 pub mod app;
 pub mod brand;
 pub mod cli;
+pub mod fan_model;
 pub mod hardware;
 pub mod safety;
 pub mod settings;

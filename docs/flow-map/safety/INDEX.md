@@ -29,8 +29,8 @@ API/服务端入口：不适用
 状态变化：Auto/Curve/Protect（可写、非 Fault）→ Manual；Protect 固件自动高温提示下允许接管；新鲜读数 ≥85°C 只更新提示锁存，不转 Protect、不强制 100%；失败→按写入错误/不一致回退
 关联功能：HW_WRITE_004、SAFE_ADJUST_003、SAFE_PROTECT_005、SAFE_FALLBACK_006
 风险等级：高（首次写入，须读回验证）
-验证方式：单测 `takeover_clamps_to_floor_and_adjusts_channels_independently`、`takeover_is_allowed_when_fresh_reading_reaches_high_temp_threshold`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`manual_write_error...`；App 单测 `manual_baseline_follows_actual_duty_after_returning_to_auto` 验证手动默认从当前实际占空比起步；本次未真机点击降速
-状态：已实现，已单测验证；2026-12-18 起高温提示不再阻止接管；真机手动降速未执行
+验证方式：单测 `takeover_clamps_to_floor_and_adjusts_channels_independently`、`takeover_is_allowed_when_fresh_reading_reaches_high_temp_threshold`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`；App 单测手动基准；真机受控程序验证CPU80%接管（写一次，轮询至EC生效）并恢复自动
+状态：已实现，单测验证；2026-12-19 真机CPU80%接管/恢复已验证（GUI鼠标未验证）
 
 FLOW_ID：SAFE_ADJUST_003
 功能名称：手动调速与安全下限提升
@@ -41,11 +41,11 @@ FLOW_ID：SAFE_ADJUST_003
 API/服务端入口：不适用
 服务端核心文件：不适用
 数据影响：更新每通道目标并 0x04 写、读回 raw 比对；下限升高时把低于下限的通道提升
-状态变化：Manual 保持；目标不变时核对读回；读回偏离→外部接管回退；连续 3 次读失败→回退；≥85°C→保护
+状态变化：Manual 保持；目标变化按档位写一次并短时轮询遥测至raw匹配（≤1.5s）；目标不变时核对读回；超时仍偏离→外部接管回退；连续 3 次读失败→回退
 关联功能：HW_WRITE_004、SAFE_PROTECT_005、SAFE_FALLBACK_006
 风险等级：高
-验证方式：单测 `manual_floor_rise_raises_only_channels_below_floor`、`set_targets_requires_manual_mode...`、`external_takeover_restores_auto_once_without_fighting`、`manual_high_temp_keeps_control_with_advisory_latch_until_80`；真机未降速实测
-状态：已实现，已单测验证；真机未执行降速
+验证方式：单测 `manual_floor_rise_raises_only_channels_below_floor`、`set_targets_requires_manual_mode...`、`external_takeover_restores_auto_once_without_fighting`、延迟读回接管测试；真机受控程序CPU80%目标写入生效（raw204→RPM约4330–4356）并回退自动
+状态：已实现，单测验证；2026-12-19 真机CPU80%短时写入已验证（未做GUI拖动/长期）
 
 FLOW_ID：SAFE_CURVE_004
 功能名称：温度曲线求值与启用/更新曲线控制
@@ -74,8 +74,8 @@ API/服务端入口：不适用
 状态变化：Auto/固件高温→Protect（仅提示，不写）；Manual/Curve 高温→保持原 phase/owner/targets，仅 latch=true 与提示；≤80°C→清除 latch（Manual/Curve 保持，Protect→Auto）
 关联功能：HW_WRITE_004、HW_AUTO_RESTORE_005、SAFE_FALLBACK_006、SAFE_SHUTDOWN_008
 风险等级：高（过热风险）
-验证方式：单测 `initialize_restores_auto_then_protects_at_high_temp`、`high_temp_latch_releases_only_at_80_and_never_writes_in_auto`、`manual_high_temp_keeps_control_with_advisory_latch_until_80`、`curve_mode_recomputes_and_high_temp_keeps_curve_with_latch`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`return_auto_from_manual_high_temp_keeps_latch_until_released`；旧版 v0.1.0 在 87–90°C 真机进入 Protect 仅监测不写；**新版高温提示与手动/曲线允许逻辑未在真机运行**
-状态：已实现；旧版自动态提示真机可见，本次新语义仅单测验证（未真机点击/降速）
+验证方式：单测前述高温提示/保持手动与80°C解除、`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`；旧版v0.1.0真机自动提示可见；2026-12-19受控真机程序验证高温88–91°C下CPU80%写入/稳态学习/恢复自动（GUI鼠标未验证）
+状态：已实现；自动提示旧版真机可见，新语义由单测+受控真机程序验证
 
 FLOW_ID：SAFE_FALLBACK_006
 功能名称：异常回退——外部接管、写入失败、连续 3 次读取失败、Fault 锁定
@@ -100,12 +100,12 @@ FLOW_ID：SAFE_RETURN_007
 客户端函数或事件：`return_auto`、`recover`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：0x69+读回确认；成功清 targets、owner=Firmware，保留锁存并按新读数更新；失败尝试 100% 并进入 Fault/保持 Fault
+数据影响：0x69后轮询遥测确认（曾<100%时等待离开旧手动raw，≤1.5s；全100%接受可读）；成功清 targets、owner=Firmware，保留锁存并按新读数更新；失败尝试100%并进入Fault/保持Fault
 状态变化：Manual/Curve→Auto 或 Protect(Firmware)（保留提示）；Fault→Auto/Protect；Auto/Protect(Firmware) 幂等
 关联功能：HW_AUTO_RESTORE_005、SAFE_FALLBACK_006、SAFE_SHUTDOWN_008
 风险等级：高
-验证方式：单测 `return_auto_from_manual_high_temp_keeps_latch_until_released`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`recover_from_fault_restores_auto_and_confirms`、`recover_keeps_protection_latch_while_temperature_is_high`、`set_targets_requires_manual_mode_and_return_auto_releases`；真机在 Auto 下未点返回（已是 Auto）；未真机测 Fault 重试
-状态：已实现，已单测验证
+验证方式：单测 `return_auto_from_manual_high_temp_keeps_latch_until_released`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`、`recover_*`、`set_targets_requires_manual_mode_and_return_auto_releases`；2026-12-19真机受控程序从CPU80%调用return_auto观测到raw离开旧值，随后tick到两路100%并与探针一致；未真机测Fault重试
+状态：已实现，单测+受控真机80%恢复验证；协议仍无控制所有者寄存器
 
 FLOW_ID：SAFE_SHUTDOWN_008
 功能名称：安全退出屏障与睡眠/恢复处理
@@ -115,7 +115,7 @@ FLOW_ID：SAFE_SHUTDOWN_008
 客户端函数或事件：`shutdown`、`handle_resume`、`attempt_exit`、`WorkerHandle::shutdown`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：0x69+读回；失败尝试 100% 写+读回；返回 `ShutdownReport{ok,auto_restored,full_blast_attempted,full_blast_confirmed,read_only,message,snapshot}`；不写文件
+数据影响：0x69+延迟确认（软件<100%时观测离开旧手动raw，同`restore_auto_and_confirm`）；失败尝试100%写+读回；返回`ShutdownReport{...}`；不写文件
 状态变化：成功→Auto、窗口关闭；失败→Fault、窗口保持打开并显示模态；resume（>4×间隔）→重新恢复自动并丢弃软件目标
 关联功能：HW_AUTO_RESTORE_005、HW_WRITE_004、UI_CLOSE_005、SYS_EXIT_EVENT_008、INST_UPGRADE_002
 风险等级：高

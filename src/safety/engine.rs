@@ -8,6 +8,12 @@ use crate::hardware::{ChannelReading, FanBackend, Telemetry};
 use super::*;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// 写入/恢复自动后等待 EC 实际更新遥测的上限；期间不重复写命令。
+#[cfg(not(test))]
+const READBACK_CONFIRM_WINDOW: Duration = Duration::from_millis(1500);
+#[cfg(test)]
+const READBACK_CONFIRM_WINDOW: Duration = Duration::from_millis(250);
+const READBACK_POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 /// 写读回失败的分类：`Mismatch` 表示外部接管，不能再抢写 100%。
 #[derive(Debug)]
@@ -709,23 +715,56 @@ impl Engine {
         self.backend
             .restore_auto(self.fan_count)
             .map_err(|e| format!("恢复固件自动命令失败：{e}"))?;
-        let tel = self
-            .backend
-            .read_telemetry()
-            .map_err(|e| format!("恢复固件自动后读回确认失败：{e}"))?;
-        if tel.fan_count != self.fan_count || tel.channels.len() < self.fan_count {
-            return Err(format!(
-                "恢复自动后读回通道数 {} 与 {} 不一致",
-                tel.fan_count, self.fan_count
-            ));
+        // 0x69 返回成功并不代表 EC 已立即把 duty 切回固件策略（真机约数百毫秒）。
+        // 若此前软件控制过 <100% 的占空比，轮询等待读数离开旧手动 raw 作为观测证据；
+        // 若本来全是 100%，固件自动目标可能相同，无法通过 raw 区分，直接确认可读。
+        let watched_raws: Vec<u8> =
+            if self.owner == Owner::Software && self.targets.len() == self.fan_count {
+                self.targets.iter().map(|p| duty_to_raw(*p)).collect()
+            } else {
+                self.readings
+                    .iter()
+                    .take(self.fan_count)
+                    .map(|r| r.duty_raw)
+                    .collect()
+            };
+        let wait_for_change = watched_raws.iter().any(|raw| *raw != duty_to_raw(100));
+        let started = Instant::now();
+        let deadline = started + READBACK_CONFIRM_WINDOW;
+        loop {
+            match self.backend.read_telemetry() {
+                Ok(tel) => {
+                    if tel.fan_count != self.fan_count || tel.channels.len() < self.fan_count {
+                        return Err(format!(
+                            "恢复自动后读回通道数 {} 与 {} 不一致",
+                            tel.fan_count, self.fan_count
+                        ));
+                    }
+                    if !self.apply_telemetry(tel, at) {
+                        return Err("恢复自动后读回遥测无效".to_string());
+                    }
+                    let changed = self
+                        .readings
+                        .iter()
+                        .take(self.fan_count)
+                        .zip(watched_raws.iter())
+                        .any(|(reading, raw)| reading.duty_raw != *raw);
+                    if !wait_for_change || changed || Instant::now() >= deadline {
+                        return Ok(());
+                    }
+                }
+                Err(err) => {
+                    if Instant::now() >= deadline {
+                        return Err(format!("恢复固件自动后读回确认失败：{err}"));
+                    }
+                }
+            }
+            std::thread::sleep(READBACK_POLL_INTERVAL);
         }
-        if !self.apply_telemetry(tel, at) {
-            return Err("恢复自动后读回遥测无效".to_string());
-        }
-        Ok(())
     }
 
-    /// 逐通道写入并读回；不重试、不使用批量命令。读回不一致归为 `Mismatch`。
+    /// 逐通道写入一次（不重写、不使用批量命令），随后短时轮询遥测直到 EC 应用
+    /// 目标或超时；真机 <100% 写入生效约需数百毫秒。超时仍不一致归为 `Mismatch`。
     pub(super) fn write_all_and_verify(
         &mut self,
         targets: &[u8],
@@ -751,24 +790,31 @@ impl Engine {
                 WriteFailure::Other(format!("通道 {} 写入 {}% 失败：{e}", ch + 1, targets[ch]))
             })?;
         }
-        let tel = self
-            .backend
-            .read_telemetry()
-            .map_err(|e| WriteFailure::Other(format!("写入后读回失败：{e}")))?;
-        if tel.fan_count != self.fan_count || tel.channels.len() < self.fan_count {
-            return Err(WriteFailure::Other(format!(
-                "读回通道数 {} 与已确认的 {} 不一致",
-                tel.fan_count, self.fan_count
-            )));
+        let deadline = Instant::now() + READBACK_CONFIRM_WINDOW;
+        loop {
+            let tel = self
+                .backend
+                .read_telemetry()
+                .map_err(|e| WriteFailure::Other(format!("写入后读回失败：{e}")))?;
+            if tel.fan_count != self.fan_count || tel.channels.len() < self.fan_count {
+                return Err(WriteFailure::Other(format!(
+                    "读回通道数 {} 与已确认的 {} 不一致",
+                    tel.fan_count, self.fan_count
+                )));
+            }
+            if !self.apply_telemetry(tel, at) {
+                return Err(WriteFailure::Other("写入后读回的遥测无效".to_string()));
+            }
+            let readings = self.readings.clone();
+            if let Some(detail) = self.duty_mismatch(&readings, targets) {
+                if Instant::now() >= deadline {
+                    return Err(WriteFailure::Mismatch(detail));
+                }
+                std::thread::sleep(READBACK_POLL_INTERVAL);
+                continue;
+            }
+            return Ok(());
         }
-        if !self.apply_telemetry(tel, at) {
-            return Err(WriteFailure::Other("写入后读回的遥测无效".to_string()));
-        }
-        let readings = self.readings.clone();
-        if let Some(detail) = self.duty_mismatch(&readings, targets) {
-            return Err(WriteFailure::Mismatch(detail));
-        }
-        Ok(())
     }
 
     /// 逐通道比较原始占空比字节，返回差异描述；全部一致返回 `None`。

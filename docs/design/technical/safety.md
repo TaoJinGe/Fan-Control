@@ -43,15 +43,15 @@
 | `set_targets(&[u8])` | Manual | 新鲜读遥测；更新提示锁存；不因锁存拒绝；目标不变时核对读回；变化时按下限钳制写全部通道并读回；下限升高会自动提升低于下限的通道；成功保持 Manual | 同上 |
 | `enable_curve(points)` | Auto/Manual/Curve/Protect，可写、遥测正常、非 Fault | 校验曲线（2..=12 节点、严格递增、0..100%）；新鲜读遥测；更新提示锁存（不因高温拒绝）；`evaluate_curve(max_temp)` 后按当前档位下限钳制并写全部通道，读回确认；成功 `Curve/Software`，**保留锁存** | 同上 |
 | `set_curve_points(points)` | 任意 | 仅校验并存储；不触碰硬件；Curve 模式下由下一次 tick 按新曲线调整 | 非法曲线返回错误 |
-| `return_auto()` | Manual/Curve/Protect(software) | 0x69 + 读回确认；保留进入前的锁存并用新读数判断；成功 `Auto` 或 `Protect/Firmware`；Auto 与 Protect(Firmware) 下为幂等空操作 | 恢复失败 → 尝试一次 100% 写读回 → 成功则 `Fault/Software`，否则 `Fault/Unknown` |
+| `return_auto()` | Manual/Curve/Protect(software) | 0x69 + 轮询读回确认；若此前软件目标 <100%，最多等待1.5秒观测占空比离开旧手动 raw（真机约0.3s开始变化）；保留进入前的锁存并用新读数判断；成功 `Auto` 或 `Protect/Firmware`；Auto 与 Protect(Firmware) 下为幂等空操作 | 恢复失败 → 尝试一次 100% 写读回 → 成功则 `Fault/Software`，否则 `Fault/Unknown` |
 | `recover()` | Fault | 0x69 + 读回确认；成功用新读数决定 `Protect`/`Auto` 并保留/更新锁存 | 恢复失败 → 尝试一次 100% 写读回 → 保持 `Fault` 并返回错误 |
 | `shutdown()` | 任意 | 未初始化/只读会话 → `ok=true`；可写会话 0x69+读回 → 成功 `ok=true/auto_restored=true`；失败尝试一次 100% 读回确认 → `ok=false`（full_blast_confirmed 真/假如实） | 失败时 UI 阻止退出 |
 
-`write_all_and_verify`：逐通道调用 `write_channel(i, duty_to_raw(target))`（无批量命令、无重试）；写入后立即 `read_telemetry`；通道数、协议有效性、每通道 `duty_raw == duty_to_raw(target)` 全部一致才算成功；比较使用 raw 字节避免百分比舍入误差。读回不一致归类 `Mismatch`，其它错误归类 `Other`。
+`write_all_and_verify`：逐通道调用一次 `write_channel(i, duty_to_raw(target))`（无批量命令、不重写目标）；随后每40ms `read_telemetry` 轮询，最多1.5秒（测试配置250ms），直到通道数有效、每通道 `duty_raw == duty_to_raw(target)` 才算成功；比较使用 raw 字节避免百分比舍入误差。真机 <100% 写入约0.2秒后才在遥测可见，因此原“立即读一次”会误判为外部接管；现超时仍不一致才归类 `Mismatch`，读回错误/无效归类 `Other`。
 
 ## 4. 周期刷新
 
-`tick(now)`：未初始化 → `initialize`；若距上次 tick 超过 `4 × poll_interval`（默认 4s）→ `handle_resume`（重新恢复固件自动并读回确认，丢弃软件目标，保留/更新提示锁存）；否则按阶段刷新。
+`tick(now)`：未初始化 → `initialize`；若距上次 tick 超过 `4 × poll_interval`（默认 4s）→ `handle_resume`（重新恢复固件自动并读回确认，丢弃软件目标，保留/更新提示锁存）；否则按阶段刷新。worker 可见时每0.5秒调用 `tick`，隐藏时按固件/软件控制分别为3秒/1秒（见 `fan-speed-calibration.md`）；`Engine.poll_interval` 仍为1秒用于恢复检测。
 
 - `refresh_auto`：仅读；≥85°C → `enter_protection` 置提示锁存与 `Protect`（不写）；≤80°C 且处于 `Protect` → `Auto`；读失败计数并保留旧读数。
 - `refresh_software`（Manual/Curve）：读遥测；失败累计 3 次 → `handle_software_read_failure`；否则 `update_latch_from_readings()` 更新高温提示（不改变 phase、不写 100%）；Manual 下限上升时仅提升低于下限的通道（写+读回）；Curve 重新求值，目标变化才写；目标不变时核对读回，外部偏离（Mismatch）→ 恢复自动一次（不回写 100%）；写入错误 → `auto_fallback(try_full=true)`。
@@ -71,8 +71,8 @@
 
 `state_machine.rs`（16 tests）覆盖：档位滞回与钳制、启动恢复与高温提示、80°C 释放、只读永不写、独立目标与下限提升、外部接管只恢复一次、曲线模式高温保持/下限/更新、曲线外部接管、通道数不匹配只读、`return_auto`、曲线更新、写入读回失败（Mismatch 回 Auto、Other 回 Fault）。
 
-`high_temp.rs`（4 tests，2026-12-18 新增/迁移）覆盖：手动高温保持控制并仅提示、锁存期间独立调速与 80°C 解除、从固件自动 Protect 接管并降低、读取瞬间 85°C 仍允许接管、曲线在 Protect 可启用且仅按 80% 下限。
+`high_temp.rs`（6 tests，2026-12-19 扩充）覆盖：手动高温保持控制并仅提示、锁存期间独立调速与 80°C 解除、从固件自动 Protect 接管并降低、读取瞬间 85°C 仍允许接管、曲线在 Protect 可启用且仅按 80% 下限；新增延迟读回下接管成功（不重写）与 `return_auto` 等待 EC 真正离开旧手动 raw 才确认。
 
 `recovery.rs`（12 tests）覆盖：手动/曲线连续 3 次读失败回 Auto、回退失败时 100%+Fault、持续读失败无法确认→Fault Unknown 后停止写、shutdown 成功/恢复失败/确认失败、resume 恢复自动与只读重读、recover 成功、高温下 recover 保持锁存、手动高温 `return_auto` 保留锁存到 ≤80°C。
 
-共 36 个安全/曲线测试（16 状态机 + 12 恢复 + 4 高温回归 + 4 曲线）；全库 **76** 个单元测试（2026-12-18 修改后：新增手动基准同步 2、滑块范围 1、趋势历史 2、设置 1、高温接管 1）。真实 FnKey 抢写、真实睡眠恢复、真实恢复失败等硬件异常路径未被真机复现，仅由上述确定性测试覆盖。**未在真机执行 <100% 降速写入**（当前设备 87–90°C；此前仅 100% 写读回/恢复自动；本次修改未真机点击新界面）。
+共 38 个安全/曲线测试（16 状态机 + 12 恢复 + 6 高温/延迟读回 + 4 曲线）；全库 **85** 个单元测试（2026-12-19 本地改动后）。真实 FnKey 抢写、真实睡眠恢复、真实恢复失败等硬件异常路径未被真机复现，仅由上述确定性测试覆盖。**2026-12-19 用户明确授权并完成一次 CPU 80% 短时真机写入/稳态学习/恢复自动**（GPU保持100%；设备87–91°C；约0.2s写入生效、约0.3s开始恢复自动、随后升回100%，见 `fan-speed-calibration.md`）。**GUI 鼠标拖动/点击未在真机执行**，由 UI 格式化单测与 Engine 真机程序分别覆盖；未做长期压力/误差统计。

@@ -68,21 +68,22 @@
 - 代码签名证书未提供：EXE/安装程序未签名；应用内更新只接受官方来源 + 同 Release SHA-256 + 大小 + 无无效 Authenticode 签名，并在 UI 明确“未签名”。
 - 业务代码已按用户授权提交并推送到 `origin/main`（`4bc49d1`）；标签 `v0.1.0` 已推送并保持不可变；正式 Release 与 Actions 构建产物已发布。后续发布必须重新获得独立授权（v0.2.0 的后续授权与结果见第 7 节）。
 
-## 6. 源码行数与职责例外（2026-12-18 实测）
+## 6. 源码行数与职责例外（2026-12-19 复核）
 
 `Get-Content | Measure-Object -Line` 统计（含注释/空行）超过 300 行的源码及处理：
 
 | 文件 | 行数 | 评估与处理 |
 | --- | ---: | --- |
-| `src/app/mod.rs` | 947 | **例外保留**：eframe 应用外壳需要同时持有 `App` 全部字段（worker、托盘信号、退出屏蔽、主题、更新 UI）；头部/底部/模态/退出事件监视与窗口生命周期同一所有权；新增 `reconcile_manual_targets`、`set_show_trends` 与 3 个回归测试放在其入口文件。拆出需大量跨模块访问与样板，收益低于风险。 |
-| `src/safety/engine.rs` | 767 | **例外保留**：单一 `Engine` 状态机的数据所有权、初始化、各阶段 refresh、写入/读回与恢复逻辑高度耦合；本次已删除原 100% 强制软件保护与专用回退，使文件从 914 行降到 767 行；仍由 36 个安全/曲线测试及全库 76 项测试覆盖。属“逻辑内聚性确需例外”。 |
-| `src/app/settings_page.rs` | 647 | **例外保留**：设置页所有分区共享同一 `settings_message`/`update` 状态与保存调用；新增“仪表盘显示→实时趋势”开关与说明；拆分会把同一设置表单的读写逻辑分离，增加漏同步风险。 |
-| `src/app/dashboard.rs` | 640 | **例外保留**：仪表盘各卡片、两态模式栏、高温/故障提示条与自绘仪表共享 `App`/`RuntimeSnapshot` 布局上下文；新增 `slider_spec` 100% 单点范围修复与 640 行内聚；按页面职责保留单文件。 |
+| `src/app/mod.rs` | 975 | **例外保留**：eframe 应用外壳需要同时持有 `App` 全部字段（worker、托盘信号、退出屏蔽、主题、更新 UI）；头部/底部/模态/退出事件监视与窗口生命周期同一所有权；含手动基准/滑块范围/预测格式解析 4 个 App 回归测试放在入口文件。拆出需大量跨模块访问与样板，收益低于风险。 |
+| `src/safety/engine.rs` | 813 | **例外保留**：单一 `Engine` 状态机的数据所有权、初始化、各阶段 refresh、写入/读回与恢复逻辑高度耦合；新增异步读回/恢复轮询（约46行）；仍由38个安全/曲线测试及全库85项测试覆盖。属“逻辑内聚性确需例外”。 |
+| `src/app/dashboard.rs` | 759 | **例外保留**：仪表盘各卡片、两态模式栏、警示条、圆弧仪表、滑块与预测格式共享 `App`/`RuntimeSnapshot` 布局上下文；本次增加约119行 RPM/预测显示；按页面职责保留单文件。 |
+| `src/app/settings_page.rs` | 719 | **例外保留**：设置页所有分区共享同一 `settings_message`/`update` 状态与保存调用；新增“仪表盘显示→实时趋势”、每路校准状态/路径/重置；拆分会把同一设置表单读写逻辑分离，增加漏同步风险。 |
 | `src/safety/actions.rs` | 562 | **例外保留**：所有用户动作/回退/重试/退出屏障共享 `write_all_and_verify` 与回退语义；已移除失效的 `fallback_after_release_failure`；集中保证安全契约一致。 |
-| `src/worker.rs` | 558 | **例外保留**（>500）：唯一控制线程的命令循环、快照、硬件监控、安全引擎所有权与退出协议高度绑定；新增趋势采样开关仅约 30 行及 2 个确定性历史单测；按线程所有权保留单文件，避免跨模块泄露硬件/引擎状态。 |
+| `src/worker.rs` | 645 | **例外保留**（>500）：唯一控制线程的命令循环、快照、硬件监控、安全引擎所有权与退出协议高度绑定；本次新增模型加载/学习/保存/重置与历史1Hz节流约87行；按线程所有权保留单文件，避免跨模块泄露硬件/引擎状态。 |
 | `src/settings.rs` | 421 | 401–500 区间评估后保留：配置结构、原子存储、语言/主题/趋势开关/自启动注册表与测试同属持久化职责。 |
 | `src/app/theme.rs` | 410 | 401–500 区间评估后保留：两套调色板+所有语义色访问器+字体/Visuals 装配为单一主题职责。 |
-| `src/safety/tests/state_machine.rs`（383）、`src/app/curve_view.rs`（378）、`src/update/tests.rs`（321）、`src/update/mod.rs`（307）等 | 301–400 | 评估后保留；新增高温回归测试已拆分至 `src/safety/tests/high_temp.rs`（173），避免测试文件超 500 行。 |
+| `src/fan_model.rs` | 326 | 301–400 区间保留：转速模型、稳定跟踪与原子存储内聚于独立模块；测试拆到 `src/fan_model/tests.rs`（187行），避免超过500行。 |
+| `src/safety/tests/state_machine.rs`（383）、`src/app/curve_view.rs`（378）、`src/update/tests.rs`（322）、`src/update/mod.rs`（307）等 | 301–400 | 评估后保留；高温/延迟读回测试在 `src/safety/tests/high_temp.rs`（188行），避免测试文件超500行。 |
 
 其他未列文件均 ≤300 行。以上例外在验收时重新评估；不因行数做机械切割，保持行为与调用清晰。构建脚本不设固定行数硬门槛（遵循规则的推荐/评估/例外说明机制）。
 
@@ -106,4 +107,14 @@
 
 - 从官方 Release 下载 `Fan-Control.exe` 与 `Fan-Control-Setup-0.2.0.exe` 后复算 SHA-256，均与资产 `SHA256SUMS.txt` 及 GitHub API `digest` 一致（未签名仍如实显示为 Unsigned）。发布后已通过 API 将 Release body 更新为与 `docs/releases/v0.2.0/README.md` 一致的最终说明（含官方大小与哈希），并以“上传更新临时资产 → 删除旧说明资产 → 改名”替换 `RELEASE_NOTES-v0.2.0.md`（原 6,181 字节 → 新 6,575 字节）；标签 `v0.2.0` 未移动，安装包/绿色 exe/SHA256SUMS 未改动。
 - **真实更新检查（CLI，GitHub 线上）**：用版本递增前保留的 `Fan-Control 0.1.0` 构建运行 `--update-check`（exit 0）：当前 `v0.1.0`、最新正式版本 `v0.2.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.2.0.exe`（2,680,425 字节）+ `SHA256SUMS.txt`，并显示真实更新说明。官方下载的 `Fan-Control.exe 0.2.0 --update-check`（exit 0）返回最新正式版 `v0.2.0`、状态“已是最新正式版本”。**设置页 GUI 的“发现新版本→点击安装更新→下载进度→点击安装→UAC→NSIS 向导并升级”完整点击交互未由代理执行**（旧版 v0.1.0 进程仍在用户桌面运行，未关闭；用户将自行在应用内验证）；下载/校验/启动前再校验由真实 Release 下载核对与单元测试夹具覆盖。
-- 真机/界面边界：v0.2.0 新界面（两态控制条、高温提示文案、实时趋势开关、滑块位置）尚未重新截图或真机点击；现存 `docs/images/` 仍是修复前 v0.1.0 界面。**未在真机执行 <100% 风扇降速写入**，高温提示下降低转速的硬件散热风险由用户自行评估；其余真实 FnKey 抢写/睡眠恢复/恢复失败/关机路径仍待真机复现。签名状态：EXE/安装包未数字签名。
+- 真机/界面边界：v0.2.0 发布时未重新截图/鼠标点击；现存旧 `docs/images/` 多数仍是修复前界面。**发布当时未在真机执行 <100% 风扇降速写入**；后续2026-12-19本地构建已在用户明确授权下完成CPU80%短测并学习，详见第8节。其余真实 FnKey 抢写/睡眠恢复/恢复失败/关机路径仍待真机复现。签名状态：EXE/安装包未数字签名。
+
+## 8. 2026-12-19 后续：精准采样、转速自校准与异步读回修复（v0.3.0）
+
+- 状态：本地实现与验证完成后，用户明确要求“CI，然后提交github Release，随后我更新试试”；按兼容性用户可见新功能将 SemVer 从0.2.0递增到 **0.3.0**，提交/CI/标签/Release核验结果见第9节（发布后补充）。新增独立设计文档 `fan-speed-calibration.md`，任务记录 `docs/todo/008-精准采样与转速自校准.md`。
+- 实现：`src/fan_model.rs`（+tests文件）以实测100%稳态最高RPM为基线，4秒稳定窗口学习非100%档位锚点，支持预测依据 Measured/Interpolated/Extrapolated/Proportional、实测占比、原子保存 `%APPDATA%\Fan-Control\fan_model.json`、损坏回退、重置；worker可见刷新0.5s（隐藏自动3s/隐藏软件1s）、趋势仍1Hz120点；仪表盘圆弧改为实测占最高%、滑块框显示 `duty% → ≈预计 RPM`、预测行显示占最高%与依据；设置页显示校准状态/文件并可重置。
+- 异步读回修复：真机CPU写80% raw204约218ms后才在遥测可见；`0x69` 后约293ms占空比开始离开旧手动raw（经90%中间档）、约1.3s raw=100%、约2.7s RPM接近满转。`write_all_and_verify` 改为每通道只写一次+每40ms轮询≤1.5s确认；`restore_auto_and_confirm` 对曾<100%的软件目标轮询等待占空比离开旧raw（≤1.5s），全100%仍按命令接受+可读确认；协议仍无控制所有者不宣称排他。旧即时读回会把成功80%写入误判为Mismatch并回退，已在本地修复并用真机验证。
+- 检查（本地实际运行）：`cargo test --lib` **85 passed**（fan_model5、worker3、app4、safety/curve38含延迟读回2等）；`cargo fmt --check`、`cargo clippy --lib --bins --locked -- -D warnings` 无警告；`scripts/check.ps1` 与 `scripts/build.ps1` 全通过（图标一致性、敏感模式无命中、release/NSIS打包）。v0.3.0 本地 release 构建产物（官方附件由 Actions 独立构建）：`dist/Fan-Control.exe` 6,645,248字节 SHA-256 `6fe53580690d899f33aad072b150bca21dce41a8958e287951177cdc43a982c7`；`dist/Fan-Control-Setup-0.3.0.exe` 2,696,242字节 SHA-256 `5658bde812a20a6afcfa07ccd45dfada7691205915a5cb489b1b4e05e24aa68b`；`--version` 输出 `Fan-Control 0.3.0`。本地与官方Actions构建哈希不同但均有效，**以Release上的Actions资产与SHA256SUMS.txt为准**。
+- 新界面截图：`docs/images/dashboard-calibration-light.png`（v0.3.0 release构建，隔离数据目录，自动模式87/91°C、5246/5515RPM、实测占最高100.0%/99.9%、基线5245/5523RPM、来源EC1°C·0.5s、滑块与预测行、页脚v0.3.0）；旧截图保留为历史。旧HKCU Run在调试启动时被auto_start逻辑改写，已恢复为 `"D:\Program Files (x86)\Fan-Control\Fan-Control.exe"`；无测试进程残留。
+- **真机受控 CPU80%短测**（用户明确授权，临时 examples 程序已删除，隔离数据目录）：初始87/90°C、100%约5246/5515RPM；`set_targets([80,100])` 成功写CPU raw204、GPU保持100%；CPU RPM约0.5s内降到4330–4356并稳定，温度87–88°C，GPU90–91°C；4秒稳定后模型保存 CPU 80%→4344RPM（GPU基线更新5526）；预测80%→4344 Measured、85%→4570 Interpolated、90%→4795 Interpolated、95%→5021 Interpolated、100%→5246 Measured；实测占比4356→83.0%、4792→91.3%、5234→99.7%。`return_auto` 观测 raw204→230→255、RPM约4330→4792→满转，tick至两路100%；独立 `--probe` 复核CPU约5234RPM raw255=100%、GPU约5501RPM raw255=100%，随后无控制进程。更早定位异步行为时用 `--write-test` 显式写回100%+0x69并探针确认，未将失败回合误报为降速成功。
+- 未验证边界：**鼠标点击/拖动 UI 未由自动化执行**（CUA 窗口输入不能驱动 egui，且 `systemInput=false`；截图使用应用内调试截图）；设置页重置未点击；GPU风扇未降速；无长期压力、多温度/多机、老化后的误差统计，也没有厂商额定最高RPM真值可比；0.5s可见轮询下CPU/内存占用未做完整回归。

@@ -25,6 +25,11 @@ pub(super) struct MockState {
     pub fail_write: bool,
     pub ignore_writes: bool,
     pub restore_to_raw: Vec<u8>,
+    pub write_visibility_delay_reads: u32,
+    pub restore_visibility_delay_reads: u32,
+    pub stale_write_reads_remaining: u32,
+    pub stale_restore_reads_remaining: u32,
+    pub visible_duty_raw: Vec<u8>,
     pub writes: Vec<(usize, u8)>,
     pub restore_calls: usize,
     pub read_calls: usize,
@@ -44,9 +49,11 @@ impl MockBackend {
         write_eligible: bool,
     ) -> (Self, Arc<Mutex<MockState>>) {
         let raw = duty_to_raw(duty_percent);
+        let initial_raw = vec![raw; 2];
         let state = Arc::new(Mutex::new(MockState {
             temps: temps.to_vec(),
-            duty_raw: vec![raw; 2],
+            duty_raw: initial_raw.clone(),
+            visible_duty_raw: initial_raw,
             fan_count: 2,
             restore_to_raw: vec![duty_to_raw(restore_percent); 2],
             expected_channels: 2,
@@ -99,9 +106,24 @@ impl FanBackend for MockBackend {
             state.fail_reads_remaining -= 1;
             return Err(HardwareError::new("模拟读取失败"));
         }
+        let stale = if state.stale_write_reads_remaining > 0 {
+            state.stale_write_reads_remaining -= 1;
+            true
+        } else if state.stale_restore_reads_remaining > 0 {
+            state.stale_restore_reads_remaining -= 1;
+            true
+        } else {
+            state.visible_duty_raw = state.duty_raw.clone();
+            false
+        };
+        let raw_source = if stale {
+            state.visible_duty_raw.clone()
+        } else {
+            state.duty_raw.clone()
+        };
         let channels = (0..state.fan_count)
             .map(|i| {
-                let raw = state.duty_raw[i % state.duty_raw.len()];
+                let raw = raw_source[i % raw_source.len()];
                 ChannelReading {
                     index: i,
                     temperature_c: state.temps[i % state.temps.len()],
@@ -126,6 +148,10 @@ impl FanBackend for MockBackend {
             return Err(HardwareError::new("模拟写入失败"));
         }
         if !state.ignore_writes {
+            if state.write_visibility_delay_reads > 0 && state.stale_write_reads_remaining == 0 {
+                state.visible_duty_raw = state.duty_raw.clone();
+                state.stale_write_reads_remaining = state.write_visibility_delay_reads;
+            }
             state.duty_raw[channel] = raw;
         }
         Ok(())
@@ -136,6 +162,10 @@ impl FanBackend for MockBackend {
         state.restore_calls += 1;
         if state.fail_restore {
             return Err(HardwareError::new("模拟恢复自动失败"));
+        }
+        if state.restore_visibility_delay_reads > 0 && state.stale_restore_reads_remaining == 0 {
+            state.visible_duty_raw = state.duty_raw.clone();
+            state.stale_restore_reads_remaining = state.restore_visibility_delay_reads;
         }
         state.duty_raw = state
             .restore_to_raw

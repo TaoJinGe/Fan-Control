@@ -6,6 +6,7 @@ use eframe::egui::{
 
 use super::i18n::t;
 use super::{channel_label, theme, App};
+use crate::fan_model::{ChannelFanModel, RpmBasis};
 use crate::safety::{Owner, Phase};
 use crate::worker::{Command, RuntimeSnapshot};
 
@@ -18,6 +19,38 @@ pub(super) fn slider_spec(floor: u8, manual_enabled: bool) -> (std::ops::RangeIn
         (0..=100, false)
     } else {
         (floor..=100, manual_enabled)
+    }
+}
+
+fn format_rpm(rpm: u32) -> String {
+    rpm.to_string()
+}
+
+pub(super) fn format_slider_target(model: &ChannelFanModel, duty: u8) -> String {
+    let duty = duty.min(100);
+    match model.prediction_at(duty) {
+        Some(prediction) => {
+            format!("{duty}% → ≈{} RPM", format_rpm(prediction.rpm))
+        }
+        None => format!("{duty}%"),
+    }
+}
+
+pub(super) fn parse_slider_target(text: &str) -> Option<f64> {
+    text.split('%')
+        .next()?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+fn basis_label(lang: crate::settings::Language, basis: RpmBasis) -> &'static str {
+    match basis {
+        RpmBasis::Measured => t(lang, "实测稳态点", "measured steady"),
+        RpmBasis::Interpolated => t(lang, "插值估算", "interpolated"),
+        RpmBasis::Extrapolated => t(lang, "外推估算", "extrapolated"),
+        RpmBasis::Proportional => t(lang, "粗估", "rough estimate"),
     }
 }
 
@@ -66,14 +99,14 @@ fn hero_row(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSn
             if !snap.safety.channels.is_empty() {
                 t(
                     lang,
-                    "来源：Clevo 通道 1（EC 温度）",
-                    "Source: Clevo channel 1 (EC)",
+                    "来源：Clevo 通道 1（EC · 1°C · 0.5s）",
+                    "Source: Clevo channel 1 (EC · 1°C · 0.5s)",
                 )
             } else {
                 t(
                     lang,
-                    "来源：通用 Windows 热区",
-                    "Source: generic Windows thermal zone",
+                    "来源：通用 Windows 热区（0.5s）",
+                    "Source: generic Windows thermal zone (0.5s)",
                 )
             },
         );
@@ -90,14 +123,14 @@ fn hero_row(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSn
             if snap.safety.channels.len() >= 2 {
                 t(
                     lang,
-                    "来源：Clevo 通道 2（EC 温度）",
-                    "Source: Clevo channel 2 (EC)",
+                    "来源：Clevo 通道 2（EC · 1°C · 0.5s）",
+                    "Source: Clevo channel 2 (EC · 1°C · 0.5s)",
                 )
             } else {
                 t(
                     lang,
-                    "来源：NVIDIA NVML（只读）",
-                    "Source: NVIDIA NVML (read-only)",
+                    "来源：NVIDIA NVML（只读 · 0.5s）",
+                    "Source: NVIDIA NVML (read-only · 0.5s)",
                 )
             },
         );
@@ -456,6 +489,10 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
     let manual_enabled = phase == Phase::Manual && safety.can_adjust;
     // 防止 Slider 范围退化为 floor..=100 且 floor==100（单点范围会让手柄画在轨道中点）。
     let (slider_range, slider_editable) = slider_spec(floor, manual_enabled);
+    let fan_model = snap.fan_model.channel(index);
+    let max_rpm = fan_model.and_then(|m| m.max_rpm);
+    let actual_percent = fan_model.and_then(|m| m.speed_percent(channel.rpm));
+    let slider_model = fan_model.cloned().unwrap_or_default();
 
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width((card_w - 36.0).max(120.0));
@@ -493,7 +530,7 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                 draw_gauge(
                     ui.painter(),
                     rect,
-                    channel.duty_percent as f32 / 100.0,
+                    actual_percent.map(|percent| percent / 100.0),
                     color,
                     lang,
                 );
@@ -502,7 +539,7 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("{}", channel.rpm))
+                RichText::new(format_rpm(channel.rpm))
                     .size(25.0)
                     .strong()
                     .color(theme::text()),
@@ -520,6 +557,33 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                 );
             });
         });
+
+        let (rpm_ratio_text, rpm_ratio_color) = match (actual_percent, max_rpm) {
+            (Some(percent), Some(baseline)) => (
+                format!(
+                    "{} {:.1}% · {} {} RPM",
+                    t(lang, "实测占最高", "Measured of max"),
+                    percent.clamp(0.0, 100.0),
+                    t(lang, "基线", "baseline"),
+                    format_rpm(baseline)
+                ),
+                theme::accent(),
+            ),
+            _ => (
+                t(
+                    lang,
+                    "最高转速基线待校准：手动设为 100% 并保持约 4 秒",
+                    "Max speed baseline pending: set Manual 100% for about 4 s",
+                )
+                .to_string(),
+                theme::warn(),
+            ),
+        };
+        ui.label(
+            RichText::new(rpm_ratio_text)
+                .size(11.5)
+                .color(rpm_ratio_color),
+        );
 
         ui.add_space(4.0);
         let mut value = if manual_enabled {
@@ -541,7 +605,10 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                 egui::Slider::new(&mut value, slider_range)
                     .integer()
                     .show_value(true)
-                    .suffix("%")
+                    .custom_formatter(move |n, _| {
+                        format_slider_target(&slider_model, n.round().clamp(0.0, 100.0) as u8)
+                    })
+                    .custom_parser(parse_slider_target)
                     .trailing_fill(true),
             );
             if slider_editable && response.changed() {
@@ -554,6 +621,55 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                 }
             }
         });
+
+        let role = if matches!(phase, Phase::Manual | Phase::Curve) {
+            t(lang, "目标", "Target")
+        } else {
+            t(lang, "占空比", "Duty")
+        };
+        let prediction_text = match fan_model.and_then(|m| m.prediction_at(value)) {
+            Some(prediction) => {
+                let basis = basis_label(lang, prediction.basis);
+                if let Some(percent) = fan_model.and_then(|m| m.speed_percent(prediction.rpm)) {
+                    format!(
+                        "{} {}% → {} {} RPM · {} {:.1}%（{}）",
+                        role,
+                        value,
+                        t(lang, "预计", "est."),
+                        format_rpm(prediction.rpm),
+                        t(lang, "最高", "of max"),
+                        percent.clamp(0.0, 100.0),
+                        basis
+                    )
+                } else {
+                    format!(
+                        "{} {}% → {} {} RPM（{}，{}）",
+                        role,
+                        value,
+                        t(lang, "预计", "est."),
+                        format_rpm(prediction.rpm),
+                        basis,
+                        t(lang, "最高基线待校准", "max baseline pending")
+                    )
+                }
+            }
+            None => format!(
+                "{} {}% · {}",
+                role,
+                value,
+                t(
+                    lang,
+                    "尚无稳态校准点；设为 100% 保持约 4 秒可学习最高基线",
+                    "No stable calibration yet; hold 100% for about 4 s to learn the max baseline"
+                )
+            ),
+        };
+        ui.label(
+            RichText::new(prediction_text)
+                .size(12.0)
+                .strong()
+                .color(theme::accent()),
+        );
 
         let hint = match phase {
             Phase::Manual if safety.protection_latched => format!(
@@ -621,7 +737,7 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
 fn draw_gauge(
     painter: &egui::Painter,
     rect: egui::Rect,
-    fraction: f32,
+    fraction: Option<f32>,
     color: Color32,
     lang: crate::settings::Language,
 ) {
@@ -644,25 +760,34 @@ fn draw_gauge(
         bg,
         Stroke::new(7.0_f32, theme::border_soft()),
     ));
-    let filled = (fraction.clamp(0.0, 1.0) * steps as f32).round() as usize;
-    if filled >= 1 {
-        let pts: Vec<egui::Pos2> = (0..=filled)
-            .map(|i| point_at(i as f32 / steps as f32))
-            .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(7.0_f32, color)));
-    }
+    let (value_text, label_text) = if let Some(fraction) = fraction {
+        let fraction = fraction.clamp(0.0, 1.0);
+        let filled = (fraction * steps as f32).round() as usize;
+        if filled >= 1 {
+            let pts: Vec<egui::Pos2> = (0..=filled)
+                .map(|i| point_at(i as f32 / steps as f32))
+                .collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(7.0_f32, color)));
+        }
+        (
+            format!("{:.1}%", fraction * 100.0),
+            t(lang, "实测/最高", "actual / max"),
+        )
+    } else {
+        ("--".to_string(), t(lang, "待校准", "not calibrated"))
+    };
     painter.text(
         center + vec2(0.0, -3.0),
         Align2::CENTER_CENTER,
-        format!("{:.0}%", fraction * 100.0),
-        FontId::new(21.0, egui::FontFamily::Proportional),
+        value_text,
+        FontId::new(19.0, egui::FontFamily::Proportional),
         theme::text(),
     );
     painter.text(
         center + vec2(0.0, 17.0),
         Align2::CENTER_CENTER,
-        t(lang, "占空比", "duty"),
-        FontId::new(10.0, egui::FontFamily::Proportional),
+        label_text,
+        FontId::new(9.0, egui::FontFamily::Proportional),
         theme::faint(),
     );
 }

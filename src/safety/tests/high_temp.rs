@@ -152,3 +152,50 @@ fn takeover_from_firmware_protection_is_allowed_and_can_lower() {
     assert!(snap.targets.is_empty());
     assert!(snap.can_takeover);
 }
+
+#[test]
+fn takeover_waits_for_delayed_ec_duty_readback_without_rewriting() {
+    let (mut engine, state, t0) = eligible_engine([50.0, 55.0], 60, 60);
+    {
+        let mut s = state.lock().unwrap();
+        s.write_visibility_delay_reads = 3;
+    }
+    let reads_before = state.lock().unwrap().read_calls;
+    let snap = engine
+        .takeover(&[70, 65], t0 + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(snap.phase, Phase::Manual);
+    assert_eq!(snap.targets, vec![70, 65]);
+    assert_eq!(snap.channels[0].duty_percent, 70);
+    assert_eq!(snap.channels[1].duty_percent, 65);
+    let s = state.lock().unwrap();
+    assert_eq!(s.writes, vec![(0, duty_to_raw(70)), (1, duty_to_raw(65))]);
+    assert!(
+        s.read_calls.saturating_sub(reads_before) >= 4,
+        "应在不重写命令的前提下轮询等待 EC 延迟更新占空比"
+    );
+}
+
+#[test]
+fn return_auto_waits_for_delayed_ec_release_and_observes_duty_change() {
+    let (mut engine, state, t0) = eligible_engine([50.0, 55.0], 80, 60);
+    engine
+        .takeover(&[80, 80], t0 + Duration::from_secs(1))
+        .unwrap();
+    {
+        let mut s = state.lock().unwrap();
+        s.restore_visibility_delay_reads = 3;
+    }
+    let reads_before = state.lock().unwrap().read_calls;
+    let snap = engine.return_auto(t0 + Duration::from_secs(2)).unwrap();
+    assert_eq!(snap.phase, Phase::Auto);
+    assert_eq!(snap.owner, Owner::Firmware);
+    assert!(snap.targets.is_empty());
+    assert_eq!(snap.channels[0].duty_percent, 60, "恢复后的实际固件占空比");
+    let s = state.lock().unwrap();
+    assert_eq!(s.restore_calls, 2);
+    assert!(
+        s.read_calls.saturating_sub(reads_before) >= 4,
+        "恢复自动需等待 EC 真正离开旧手动占空比，而非只看 0x69 返回码"
+    );
+}

@@ -6,7 +6,7 @@ FLOW_ID：UPD_CHECK_001
 触发点：`UpdateUi::start_check` → 后台线程 `UpdateClient::default().check()` → `UpdateEvent::CheckDone` → `UpdateUi::poll`
 客户端文件：`src/app/update_ui.rs`、`src/app/settings_page.rs`、`src/update/mod.rs`、`src/cli.rs`
 客户端函数或事件：`UpdateClient::check`、`get_json_limited`、`parse_release`、`parse_stable_tag`、`validate_asset_url`、`show_release`
-API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.2.0，15s 超时、响应≤1MiB）
+API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.3.0，15s 超时、响应≤1MiB）
 服务端核心文件：不适用（GitHub 托管）
 数据影响：只读网络响应；内存 `last_outcome`/`UpdateState`（UpToDate/Available/NoRelease/Failed）；不写设置/文件/硬件
 状态变化：Idle→Checking→Available（有新正式版且展示 installer/checksums 信息）/UpToDate/NoRelease/Failed；仅 available 且 installable 时“安装更新”按钮可用；非正式、draft、prerelease、非法资产 URL 被拒绝/忽略

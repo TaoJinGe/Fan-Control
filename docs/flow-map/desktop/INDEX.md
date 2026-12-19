@@ -1,19 +1,19 @@
 # 功能地图 — desktop（界面、设置与系统集成）
 
 FLOW_ID：UI_DASH_001
-功能名称：仪表盘与实时趋势显示
+功能名称：仪表盘、精准采样、转速自校准与实时趋势显示
 入口：主窗口默认“监控”页；托盘显示/切回监控
-触发点：`App::update`（可见时 200ms 请求重绘）→ `dashboard::show`；`settings.show_trends` 为真时才调用 `charts::show`
+触发点：`App::update`（可见时 200ms 读取快照请求重绘）→ `dashboard::show`；worker 可见0.5s刷新快照；`settings.show_trends` 为真时才调用 `charts::show`
 客户端文件：`src/app/dashboard.rs`、`src/app/charts.rs`、`src/app/mod.rs`、`src/worker.rs`
-客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`slider_spec`、`charts::show`、`reconcile_manual_targets`、`Command::SetTargets/Takeover/ReturnAuto`
+客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`slider_spec`、`format_slider_target`、`parse_slider_target`、`basis_label`、`charts::show`、`reconcile_manual_targets`、`Command::SetTargets/Takeover/ReturnAuto`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：只读 `RuntimeSnapshot`（safety/channels/history/memory/gpu）；滑块预览写内存 `App.manual_targets`（非 Manual 阶段重置为当前实际占空比并按 floor 钳制）；关闭趋势时 worker 不追加 history 并释放容量
-状态变化：显示温度/占空比/RPM/高温提示/曲线/模式状态；趋势开启时追加 120 秒历史，关闭时不绘制趋势卡片、不读取/克隆历史；手动目标仅在 Manual 可调，Protect 等固件态也可点击手动接管；无直接硬件写（按钮通过 Command）
-关联功能：HW_TELEMETRY_003、UI_CURVE_002、SAFE_TAKEOVER_002、SAFE_ADJUST_003
+数据影响：只读 `RuntimeSnapshot`（safety/channels/fan_model/history/memory/gpu）；滑块预览写内存 `App.manual_targets`（非 Manual 阶段重置为当前实际占空比并按 floor 钳制）；关闭趋势时 worker 不追加 history 并释放容量；不直接写硬件/模型文件
+状态变化：显示0.5s刷新的温度（EC 1°C整数）与 RPM/占空比、实测占最高%、预计稳态 RPM/依据；圆弧仪表由占空比改为实测 RPM/最高基线；滑块框/预测行随本地拖动值即时变化但只有释放才发送 SetTargets；趋势仍1Hz开启时追加120点，关闭不绘制不读取历史；自动学习由 worker/UI_RPM_013完成
+关联功能：HW_TELEMETRY_003、UI_CURVE_002、UI_RPM_013、SAFE_TAKEOVER_002、SAFE_ADJUST_003
 风险等级：中（展示真实性与控制入口）
-验证方式：旧版真机 GUI 亮/暗截图（87–90°C、双卡、趋势）；App 单测 `manual_baseline_follows_actual_duty_after_returning_to_auto`、`manual_drag_value_is_kept_while_manual`、`slider_range_never_collapses_at_100_floor`；worker 单测 `trends_disabled_skips_history...`、`disabling_trends_releases_buffered_history_immediately`；**新版界面未重新真机截图/点击**（旧进程占单实例）
-状态：已实现，逻辑/范围单测通过；视觉/真机未复测（旧截图非本次更新后）
+验证方式：旧版亮/暗截图保留；新调试构建内部截图 `docs/images/dashboard-calibration-light.png`（真实87/90°C、5221/5487 RPM、基线5242/5496、实测99.8%/100.0%、EC1°C·0.5s、滑块框/预测行）；App 单测手动基准2、滑块范围、`slider_label_shows_predicted_rpm_and_still_parses_duty`；worker 单测历史开关/容量/1Hz；受控真机Engine程序完成80%写入/学习/恢复（见 UI_RPM_013）。**鼠标拖动中的界面未真机点击**。
+状态：已实现，自动模式新界面截图验证；手动拖动/鼠标点击未自动化（核心写入学习经真机程序验证）
 
 FLOW_ID：UI_CURVE_002
 功能名称：曲线编辑与保存/启用
@@ -31,19 +31,19 @@ API/服务端入口：不适用
 状态：已实现，已单测验证；新版真机未启用曲线
 
 FLOW_ID：UI_SETTINGS_003
-功能名称：设置读取/保存与界面（启动行为、语言、主题、实时趋势、更新、硬件信息）
+功能名称：设置读取/保存与界面（启动行为、语言、主题、实时趋势、转速校准重置、更新、硬件信息）
 入口：顶部“设置”页；`App::new` 启动加载
 触发点：`settings_page::show`、`App::{set_auto_start,set_silent_start,set_language,set_show_trends,save_settings}`
 客户端文件：`src/app/settings_page.rs`、`src/settings.rs`、`src/app/mod.rs`
-客户端函数或事件：`SettingsStore::{load,save}`、`Settings::sanitize`、`effective_language`、`set_autostart`
+客户端函数或事件：`SettingsStore::{load,save}`、`Settings::sanitize`、`effective_language`、`set_autostart`、`Command::ResetFanModel`、`FanModelStore`（模型文件由`UI_RPM_013`展示/重置）
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：`%APPDATA%\Fan-Control\settings.json`（schema v2，language/auto_start/silent_start/theme/show_trends/curve；show_trends 默认 true，旧文件缺失也按 true）；HKCU Run 值；注册表安装器语言读取
-状态变化：开关/选择即时修改内存→保存成功才生效（失败回滚）；实时趋势开关保存成功后发送 `Command::SetTrendsEnabled` 并更新 worker 历史采样；损坏设置回退默认且不覆盖；旧 schema 升级
+数据影响：`%APPDATA%\Fan-Control\settings.json`（schema v2，language/auto_start/silent_start/theme/show_trends/curve）；独立 `fan_model.json`（重置时清空）与模型路径显示；HKCU Run 值；注册表安装器语言读取
+状态变化：开关/选择即时修改内存→保存成功才生效（失败回滚）；实时趋势保存成功后发送 `Command::SetTrendsEnabled`；重置按钮发送 `Command::ResetFanModel` 并提示100%保持约4s；损坏设置回退默认且不覆盖；旧 schema 升级
 关联功能：SYS_AUTOSTART_010、UI_THEME_012、UI_CURVE_002、UPD_CHECK_001
 风险等级：中（持久化与注册表）
-验证方式：settings 单测覆盖往返/旧文件兼容（含 `trend_visibility_round_trips_and_defaults_to_on`）；旧版真机验证自启动/静默/语言/亮暗设置；**新增实时趋势开关的新版设置界面未真机点击/截图**；worker 逻辑由 2 个单测覆盖
-状态：已实现，旧核心设置真机验证；本次新增开关逻辑单测通过、界面未复测
+验证方式：settings 单测覆盖往返/旧文件兼容（含 `trend_visibility_round_trips_and_defaults_to_on`）；旧版真机验证自启动/静默/语言/亮暗设置；新项目模型重置命令/设置页校准状态逻辑已编译接入，**新增设置控件/重置按钮未鼠标点击/截图**；worker 逻辑单测覆盖
+状态：已实现，旧核心设置真机验证；新增趋势开关/校准状态与重置界面未鼠标复测
 
 FLOW_ID：UI_TRAY_004
 功能名称：系统托盘、隐藏到托盘与静默启动
@@ -122,18 +122,33 @@ API/服务端入口：不适用
 
 FLOW_ID：SYS_WORKER_011
 功能名称：唯一后台控制线程与共享快照
-入口：`WorkerHandle::spawn(settings.curve)`（`App::new`）
-触发点：线程 `fan-control-worker` 循环：`recv_timeout` 命令/超时 tick；`publish` 更新共享 `RuntimeSnapshot`；`Shutdown` 退出
+入口：`WorkerHandle::spawn(settings.curve, settings.show_trends)`（`App::new`）
+触发点：线程 `fan-control-worker` 循环：`recv_timeout` 命令/超时 tick；`publish` 更新共享 `RuntimeSnapshot`；`Shutdown` 退出；`run_worker` 加载 `FanModelStore`
 客户端文件：`src/worker.rs`、`src/main.rs`、`src/app/mod.rs`
-客户端函数或事件：`WorkerHandle::{spawn,snapshot,send,set_visible,shutdown}`、`run_worker`、`worker_loop`、`WorkerLoop::{tick,handle_command}`
+客户端函数或事件：`WorkerHandle::{spawn,snapshot,send,set_visible,shutdown}`、`run_worker`、`worker_loop`、`WorkerLoop::{tick,handle_command,poll_interval}`、`push_history_sample`、`history_sample_due`、`apply_trends_enabled`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：内存 `RuntimeSnapshot`（最多 120 个 Sample）、`action_error`；线程生命周期；不写文件
-状态变化：启动即 tick/初始化；命令串行执行；隐藏非软件模式 3s 间隔；可见或软件控制 1s；Shutdown ok 退出否则继续存活待重试
-关联功能：SAFE_START_001、UI_DASH_001、UI_TRAY_004、UI_CLOSE_005
+数据影响：内存 `RuntimeSnapshot`（最多120 Sample、`fan_model`、action_error）；`fan_model.json` 在模型实质变化/重置时原子保存；线程生命周期
+状态变化：启动即tick/初始化；可见0.5s、隐藏固件自动3s、隐藏软件1s；有效tick经 `RpmStabilityTracker` 4秒稳定后更新模型；趋势每1秒采样；`ResetFanModel` 清空；Shutdown ok退出否则继续存活待重试
+关联功能：SAFE_START_001、UI_DASH_001、UI_RPM_013、UI_TRAY_004、UI_CLOSE_005
 风险等级：中（并发与生命周期）
-验证方式：真机 GUI 运行（快照更新/界面数据）；静默后台 CPU 0.94%；事件退出/升级/卸载；panic 兜底未真机注入测试；无独立 worker 单测
-状态：已实现，真机运行验证；panic/并发异常仅代码审查
+验证方式：真机GUI旧版0.94%后台基线；新调试构建可见运行/内部截图与模型文件落盘；worker 3个历史/节流单测；受控真机程序验证80%写入稳态学习/恢复自动；事件退出/升级/卸载旧版实测；**0.5s可见轮询CPU/内存占用未重新测量**；panic兜底未真机注入
+状态：已实现；快照/学习/保存经新构建与真机程序验证；性能回归未全量测量
+
+FLOW_ID：UI_RPM_013
+功能名称：风扇最高RPM基线、实测占比与档位→稳态RPM自校准预测
+入口：worker每次有效tick学习；仪表盘每路卡片显示/滑块预测；设置→硬件与安全校准状态与重置
+触发点：`WorkerLoop::tick` → `RpmStabilityTracker::observe` → `FanSpeedModel::learn_stable` → `FanModelStore::save`；`dashboard::fan_card` → `prediction_at`/`speed_percent`；`Command::ResetFanModel`
+客户端文件：`src/fan_model.rs`、`src/worker.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`
+客户端函数或事件：`RpmStabilityTracker::observe`、`FanSpeedModel::{learn_stable,sanitize}`、`ChannelFanModel::{prediction_at,speed_percent}`、`FanModelStore::{load,save,clear}`、`format_slider_target`、`parse_slider_target`、`basis_label`
+API/服务端入口：不适用（仅厂商DCHU本地读取）
+服务端核心文件：不适用
+数据影响：新增 `%APPDATA%\Fan-Control\fan_model.json`（schema1，内存快照`fan_model`）保存每路`max_rpm: Option<u32>`、`anchors: Vec<{duty_percent 1..=99,rpm}>`；不改 settings schema/注册表/网络；不新增硬件写命令
+状态变化：同占空比且RPM在容差内持续4秒→稳态平均；100%只增最高基线、其他档位写锚点；`prediction_at` 依已知点返回 Measured/Interpolated/Extrapolated/Proportional 或 None；未校准无百分比；`ResetFanModel` 清空并重学；模型损坏回退空且不覆盖原损坏文件
+关联功能：SYS_WORKER_011、UI_DASH_001、UI_SETTINGS_003、SAFE_TAKEOVER_002、SAFE_ADJUST_003、SAFE_RETURN_007
+风险等级：中（转速估算可信度、持久化；不改变安全写入门禁/下限/读回）
+验证方式：`fan_model` 5个单测（基线只增/预测依据/4秒稳定与复位/存储往返损坏回退/sanitize）、worker 3个、app 4个、safety/high_temp新增2个延迟读回测试；真机受控CPU80%短测：基线约5246，80%稳态锚点4344 RPM，实测4356→占最高约83.0%，预测80%→4344(Measured)/90%→4795(Interpolated)、恢复自动后probe两路100%约5234/5501RPM；新界面自动截图见 `dashboard-calibration-light.png`；**未测GPU降速、未做长期压力/误差统计、未鼠标交互**。
+状态：已实现；算法/持久化/延迟读回单测与一次受控真机80%学习验证通过；测量为单机短时样本，非厂商额定值/非误差保证。
 
 FLOW_ID：UI_THEME_012
 功能名称：明暗主题切换与持久化（默认亮色/白天）

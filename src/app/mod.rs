@@ -584,8 +584,8 @@ impl App {
                 ui.label(
                     RichText::new(i18n::t(
                         lang,
-                        "后台每 1 秒轮询 · 隐藏时不重绘界面",
-                        "1 s background polling · no UI repaint while hidden",
+                        "可见时每 0.5 秒采样 · 隐藏时不重绘界面",
+                        "0.5 s sampling while visible · no UI repaint while hidden",
                     ))
                     .size(11.0)
                     .color(theme::faint()),
@@ -927,6 +927,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fan_model::{ChannelFanModel, RpmAnchor};
     use crate::safety::ChannelState;
 
     fn safety_with(phase: Phase, duty: [u8; 2], targets: Vec<u8>) -> SafetySnapshot {
@@ -996,5 +997,33 @@ mod tests {
         let (range, editable) = dashboard::slider_spec(100, false);
         assert_eq!(range, 0..=100);
         assert!(!editable);
+    }
+
+    #[test]
+    fn slider_label_shows_predicted_rpm_and_still_parses_duty() {
+        let model = ChannelFanModel {
+            max_rpm: Some(5500),
+            anchors: vec![RpmAnchor {
+                duty_percent: 90,
+                rpm: 5000,
+            }],
+        };
+        assert_eq!(
+            dashboard::format_slider_target(&model, 90),
+            "90% → ≈5000 RPM"
+        );
+        assert_eq!(
+            dashboard::format_slider_target(&model, 95),
+            "95% → ≈5250 RPM"
+        );
+        assert_eq!(
+            dashboard::parse_slider_target("95% → ≈5250 RPM"),
+            Some(95.0)
+        );
+        assert_eq!(
+            dashboard::format_slider_target(&ChannelFanModel::default(), 80),
+            "80%"
+        );
+        assert_eq!(dashboard::parse_slider_target("invalid"), None);
     }
 }

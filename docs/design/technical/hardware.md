@@ -24,6 +24,8 @@
 
 换算：`percent = (raw*100 + 127)/255`；`raw = (percent*255 + 50)/100`（0..100 往返恒等）；`rpm = (2156250 + counter/2)/counter`；`counter==0` 表示停转、RPM=0，是合法读数。通道 0/1 分别对应 CPU / GPU 风扇（EC 同时给出通道温度）。
 
+**原生精度与不可得信息**：温度字节为 1°C 分辨率，协议没有小数温度；已验证命令没有额定最高 RPM/风扇型号/控制所有者寄存器。软件只能以实测 RPM 与实测 100% 稳态基线估算转速占比，并用稳态学习映射预测目标档位 RPM（见 `fan-speed-calibration.md`）。
+
 读缓冲区 4096 字节、以 `0xA5` 填充；返回码不等于命令号或前 256 字节仍全为 sentinel 视为失败；成功只取前 256 字节解码。
 
 ## 3. 写入门禁（单一判定入口）
@@ -45,7 +47,7 @@ DLL 路径固定 `C:\Program Files (x86)\ControlCenter\InsydeDCHU.dll`。机型/
 ## 4. 通用只读监控
 
 - CPU 温度：`GenericMonitor` 使用 `sysinfo::Components::new_with_refreshed_list()`，过滤含 gpu/nvme/ssd 的标签，优先 CPU/Package/Core 标签，取最高有效温度（0..125°C）。Windows 上标签可能为 “Computer” 或 ACPI Thermal Zone；仅作回退，界面标注来源与原始标签。
-- 当 Clevo 通道提供温度时，worker **不执行** sysinfo/WMI 与 NVML 每秒查询，避免后台无谓开销（实测隐藏 CPU 从约 2.8% 降至 0.94% 单核）。
+- 当 Clevo 通道提供温度时，worker **不执行** sysinfo/WMI 与 NVML 查询，避免后台无谓开销（旧版1秒轮询实测隐藏 CPU 从约 2.8% 降至 0.94% 单核；当前可见0.5s/隐藏策略见 `fan-speed-calibration.md`）。
 - GPU：`NvmlMonitor` 初始化并取第一个设备，读 `nvmlDeviceGetTemperature(handle, NVML_TEMPERATURE_GPU=0)` 与 `nvmlDeviceGetName`。任何一步失败返回 `None`；不调用 NVML 风扇/功率控制接口。
 - 内存：`GlobalMemoryStatusEx` 返回已用/总字节。
 
@@ -64,7 +66,9 @@ NVIDIA GPU：NVIDIA GeForce RTX 2070 · 90°C（NVML，只读）
 通用 CPU 温度：Computer · 61.9°C（sysinfo）
 ```
 
-`--write-test`（显式运维命令；当前温度 ≥85°C、硬件已 100% 满转时执行）：向通道 0/1 写入 100%（raw 255）→ 读回确认两路 raw=255 → 发送 `0x69` 恢复固件自动 → 读回确认仍可读；随后独立 `--probe` 复核仍正常。**写入仅限 100% 方向；未在真机测试低于 100% 的降速写入**，该路径由状态机单元测试 + 编码一致性测试覆盖。
+`--write-test`（显式运维命令；当前温度 ≥85°C、硬件已 100% 满转时执行）：向通道 0/1 写入 100%（raw 255）→ 读回确认两路 raw=255 → 发送 `0x69` 恢复固件自动 → 读回确认仍可读；随后独立 `--probe` 复核仍正常。
+
+**2026-12-19 后续真机发现（临时受控程序，用户明确授权，已删除）**：低于100%写入不是立即读回生效——CPU 通道写 raw204=80% 后约 218ms 才在遥测显示；写另一通道100%不会覆盖。80% 下 CPU RPM 约 4330–4356，探针约4356、模型4秒稳态均值4344 RPM（100%基线约5246，约占83%）；GPU保持100%约5515–5529 RPM，温度保持约87–91°C。`0x69` 返回后约293ms duty 才从80%离开（90%中间档），约1.3s回到raw255=100%，约2.7s RPM回到接近满转。安全引擎已改为轮询读回/恢复观测，详见 `fan-speed-calibration.md` 第4节；本轮不是完整的温控/噪音或长期压力测试。
 
 ## 6. 测试（`cargo test --lib`）
 

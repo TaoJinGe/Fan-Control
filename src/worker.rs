@@ -1,4 +1,4 @@
-//! 唯一控制线程：串行处理命令与 1 秒轮询，更新共享快照与 120 秒趋势历史。
+//! 唯一控制线程：串行处理命令，可见时 0.5 秒刷新，更新共享快照与 120 秒趋势历史。
 //!
 //! UI 线程只读取 `RuntimeSnapshot` 并通过 mpsc 发送命令；它从不直接触碰
 //! 硬件或安全引擎。关闭/退出通过 `Shutdown` 命令同步等待安全报告。
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::fan_model::{FanModelStore, FanSpeedModel, RpmStabilityTracker};
 use crate::hardware::clevo::open_clevo_backend;
 use crate::hardware::generic::{memory_status, GenericMonitor};
 use crate::hardware::identity::{self, SystemIdentity};
@@ -16,11 +17,19 @@ use crate::hardware::nvml::NvmlMonitor;
 use crate::hardware::{FanBackend, HardwareError, Telemetry};
 use crate::safety::{CurvePoint, Engine, SafetyError, SafetySnapshot, ShutdownReport};
 
+/// 安全引擎与隐藏软件控制/只读会话的基准轮询间隔（同时决定 4 秒睡眠恢复检测）。
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// 窗口可见时提高遥测刷新到 0.5 秒；只提高采样频率，不改变硬件分辨率。
+pub const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// 窗口隐藏在托盘且固件自动/保护（非软件控制）时降低遥测轮询频率，降低后台 CPU 占用；
-/// 手动/曲线控制期间始终维持 1 秒安全轮询。
+/// 隐藏时手动/曲线控制仍维持 1 秒安全轮询。趋势图保持每 1 秒采样一次。
 pub const HIDDEN_POLL_INTERVAL: Duration = Duration::from_secs(3);
 pub const HISTORY_CAPACITY: usize = 120;
+pub const TREND_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+
+fn history_sample_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= TREND_SAMPLE_INTERVAL)
+}
 
 fn push_history_sample(history: &mut Vec<Sample>, enabled: bool, sample: Sample) {
     if !enabled {
@@ -58,6 +67,8 @@ pub struct RuntimeSnapshot {
     /// 是否检测到可通过安全门禁读写的 Clevo 适配器（不是“通过写入校验”）。
     pub adapter_available: bool,
     pub unavailable_reason: Option<String>,
+    /// 每路 100% 实测最高 RPM 基线与稳态占空比→RPM 学习点（`fan_model.json`）。
+    pub fan_model: FanSpeedModel,
     pub gpu_name: Option<String>,
     pub nvml_temp_c: Option<f32>,
     pub generic_cpu_temp_c: Option<(String, f32)>,
@@ -94,6 +105,8 @@ pub enum Command {
     SetCurve(Vec<CurvePoint>),
     /// 开启/关闭实时趋势历史采样；关闭时立即释放已保存的趋势样本。
     SetTrendsEnabled(bool),
+    /// 清除已学习的最高 RPM/稳态映射并停止当前稳定窗口；重新采样从零学习。
+    ResetFanModel,
     ReturnAuto,
     Recover,
     /// 立即执行一次轮询（窗口从托盘显示时调用，避免等待慢速后台间隔）。
@@ -119,6 +132,7 @@ impl WorkerHandle {
             identity,
             adapter_available: false,
             unavailable_reason: None,
+            fan_model: FanSpeedModel::default(),
             gpu_name: None,
             nvml_temp_c: None,
             generic_cpu_temp_c: None,
@@ -272,6 +286,11 @@ struct WorkerLoop {
     generic_cpu_temp_c: Option<(String, f32)>,
     memory: Option<(u64, u64)>,
     history: Vec<Sample>,
+    last_history_at: Option<Instant>,
+    fan_model: FanSpeedModel,
+    fan_model_store: FanModelStore,
+    fan_model_dirty: bool,
+    rpm_stability: RpmStabilityTracker,
     started_at: Instant,
     tick_count: u64,
     action_error: Option<String>,
@@ -294,6 +313,7 @@ impl WorkerLoop {
             generic_cpu_temp_c: self.generic_cpu_temp_c.clone(),
             memory: self.memory,
             history: self.history.clone(),
+            fan_model: self.fan_model.clone(),
             action_error: self.action_error.clone(),
             worker_alive: true,
             tick_count: self.tick_count,
@@ -311,6 +331,36 @@ impl WorkerLoop {
     fn tick(&mut self, now: Instant) {
         let safety = self.engine.tick(now);
         self.tick_count = self.tick_count.wrapping_add(1);
+
+        if safety.telemetry_ok && !safety.channels.is_empty() {
+            for channel in &safety.channels {
+                if let Some(stable_rpm) = self.rpm_stability.observe(
+                    channel.index,
+                    channel.duty_percent,
+                    channel.rpm,
+                    now,
+                ) {
+                    if self
+                        .fan_model
+                        .learn_stable(channel.index, channel.duty_percent, stable_rpm)
+                    {
+                        self.fan_model_dirty = true;
+                    }
+                }
+            }
+        } else {
+            self.rpm_stability.reset();
+        }
+        if self.fan_model_dirty {
+            match self.fan_model_store.save(&self.fan_model) {
+                Ok(()) => self.fan_model_dirty = false,
+                Err(err) => {
+                    if std::env::var_os("FAN_CONTROL_DEBUG").is_some() {
+                        eprintln!("[fan-model] {err}");
+                    }
+                }
+            }
+        }
 
         let has_channels = !safety.channels.is_empty();
         if has_channels {
@@ -339,10 +389,14 @@ impl WorkerLoop {
         } else {
             safety.telemetry_ok
         };
-        if fresh && (cpu.is_some() || gpu.is_some() || !rpms.is_empty()) {
+        if fresh
+            && self.trends_enabled
+            && (cpu.is_some() || gpu.is_some() || !rpms.is_empty())
+            && history_sample_due(self.last_history_at, now)
+        {
             push_history_sample(
                 &mut self.history,
-                self.trends_enabled,
+                true,
                 Sample {
                     t: now.saturating_duration_since(self.started_at).as_secs_f64(),
                     cpu_temp_c: cpu,
@@ -350,6 +404,7 @@ impl WorkerLoop {
                     rpms,
                 },
             );
+            self.last_history_at = Some(now);
         }
     }
 
@@ -384,6 +439,20 @@ impl WorkerLoop {
             }
             Command::SetTrendsEnabled(enabled) => {
                 apply_trends_enabled(&mut self.history, &mut self.trends_enabled, enabled);
+                self.last_history_at = None;
+            }
+            Command::ResetFanModel => {
+                self.fan_model = FanSpeedModel::default();
+                self.rpm_stability.reset();
+                self.fan_model_dirty = true;
+                match self.fan_model_store.clear() {
+                    Ok(()) => {
+                        self.action_error = None;
+                    }
+                    Err(err) => {
+                        self.action_error = Some(err);
+                    }
+                }
             }
             Command::ReturnAuto => {
                 let result = self.engine.return_auto(now);
@@ -398,10 +467,15 @@ impl WorkerLoop {
         }
     }
 
-    /// 隐藏且非软件控制（固件自动/保护）时可放慢遥测轮询以节省后台 CPU。
-    fn can_slow_poll_when_hidden(&self) -> bool {
-        !self.visible.load(Ordering::Relaxed)
-            && self.engine.snapshot().owner != crate::safety::Owner::Software
+    /// 可见时 0.5 秒刷新；隐藏且为固件自动/保护时降到 3 秒；隐藏软件控制维持 1 秒。
+    fn poll_interval(&self) -> Duration {
+        if self.visible.load(Ordering::Relaxed) {
+            VISIBLE_POLL_INTERVAL
+        } else if self.engine.snapshot().owner != crate::safety::Owner::Software {
+            HIDDEN_POLL_INTERVAL
+        } else {
+            POLL_INTERVAL
+        }
     }
 
     fn emergency_shutdown(&mut self, shared: &Arc<Mutex<RuntimeSnapshot>>) {
@@ -451,6 +525,8 @@ fn run_worker(
             )
         }
     };
+    let fan_model_store = FanModelStore::default_location();
+    let fan_model = fan_model_store.load();
     let mut worker = WorkerLoop {
         engine,
         generic: GenericMonitor::new(),
@@ -460,6 +536,11 @@ fn run_worker(
         generic_cpu_temp_c: None,
         memory: memory_status(),
         history: Vec::new(),
+        last_history_at: None,
+        fan_model,
+        fan_model_store,
+        fan_model_dirty: false,
+        rpm_stability: RpmStabilityTracker::new(),
         started_at,
         tick_count: 0,
         action_error: None,
@@ -494,11 +575,7 @@ fn worker_loop(
     worker.publish(shared);
 
     loop {
-        let interval = if worker.can_slow_poll_when_hidden() {
-            HIDDEN_POLL_INTERVAL
-        } else {
-            POLL_INTERVAL
-        };
+        let interval = worker.poll_interval();
         let deadline = last_tick + interval;
         let timeout = deadline
             .saturating_duration_since(Instant::now())
@@ -598,5 +675,18 @@ mod tests {
         assert!(!enabled);
         assert!(history.is_empty());
         assert_eq!(history.capacity(), 0, "Vec::new 释放已保存的趋势样本容量");
+    }
+
+    #[test]
+    fn visible_half_second_polling_keeps_trend_history_at_one_hz() {
+        let t0 = Instant::now();
+        assert_eq!(VISIBLE_POLL_INTERVAL, Duration::from_millis(500));
+        assert!(POLL_INTERVAL >= TREND_SAMPLE_INTERVAL);
+        assert!(history_sample_due(None, t0));
+        assert!(!history_sample_due(
+            Some(t0),
+            t0 + Duration::from_millis(500)
+        ));
+        assert!(history_sample_due(Some(t0), t0 + Duration::from_secs(1)));
     }
 }

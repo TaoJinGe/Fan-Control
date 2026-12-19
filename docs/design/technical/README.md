@@ -1,4 +1,4 @@
-# 技术设计总览：Fan-Control v0.2.0
+# 技术设计总览：Fan-Control v0.3.0
 
 ## 1. 技术栈（实际版本见 Cargo.toml / Cargo.lock）
 
@@ -55,6 +55,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 | `src/tray.rs` | tray-icon 菜单/点击/退出信号；中英菜单；`wake_hidden_window` 调用 |
 | `src/worker.rs` | 唯一控制线程、命令、`RuntimeSnapshot`、历史采样、隐藏自适应轮询、panic/关闭兜底 |
 | `src/safety/{mod,engine,actions,curve}.rs` | 安全状态机（见 `safety.md`）与确定性测试 `tests/*` |
+| `src/fan_model.rs` | 每路 100% 稳态最高 RPM 基线、档位→RPM 锚点自校准、预测/实测占比、4 秒稳定窗口、`fan_model.json` 原子存储与重置（见 `fan-speed-calibration.md`） |
 | `src/hardware/{protocol,identity,clevo,nvml,generic,mod}.rs` | 协议、身份门禁、Clevo 后端、NVML 只读、通用只读监控（见 `hardware.md`） |
 | `src/update/{mod,verify,download,install,tests}.rs` | GitHub Releases 检查、SemVer、校验和/哈希/Authenticode、下载、启动安装器、夹具测试（见 `update-installer.md`） |
 | `src/app/{mod,theme,i18n,dashboard,charts,curve_view,settings_page,update_ui}.rs` | eframe 外壳与页面、主题调色板（默认亮色）、双语取词、可关闭的实时趋势图表、两态控制条、设置开关、更新状态（见 `ui.md`） |
@@ -62,7 +63,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 | `assets/logo.svg` | 唯一原创品牌 SVG 源；`assets/generated/*` 为派生资源（由 `icon-gen --check` 验证一致） |
 | `installer/Fan-Control.nsi` | NSIS 安装/卸载向导（UTF-8 BOM）；见 `update-installer.md` |
 | `scripts/{check,build,release}.ps1` | 检查、可重复构建打包、发布（默认仅预检） |
-| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0：CI run `50215613065`、Release run `50215734920`；v0.2.0：CI run `50425829183`、Release run `50426683336`，均 success） |
+| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0/v0.2.0 已成功；v0.3.0 发布记录及 run 编号见 `build-release.md` 第8节） |
 
 ## 4. 关键安全不变量
 
@@ -78,7 +79,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 ## 5. 子主题与实测文档
 
 - `hardware.md` — 协议、门禁、NVML/通用只读、真机探测与 100% 写入实测记录。
-- `safety.md` — 状态机全部转换、回退表、错误语义、36 个安全/曲线测试覆盖。
+- `safety.md` — 状态机全部转换、回退表、错误语义、38 个安全/曲线测试覆盖（含异步读回等待）。
 - `ui.md` — 窗口/页面、品牌资源、默认亮色主题与深色切换、托盘/隐藏渲染、i18n、应用内截图验收。
 - `system.md` — 设置存储、自启动/静默、worker、单实例、关闭/退出屏障与实测。
 - `update-installer.md` — 更新检查/下载/校验/签名/启动、NSIS 四步向导、安全关闭、卸载、真机安装/升级/卸载验证。
@@ -86,6 +87,6 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 
 ## 6. 验证策略摘要
 
-- **76 个 `cargo test --lib` 单元测试**：安全/曲线 36（状态机20 + 恢复12 + 曲线4）、更新校验/下载/签名状态 12、协议 8、设置 8、门禁 3、app 3（手动基准 2 + 滑块范围 1）、worker 2（趋势历史采样/释放）、通用监控 1、Clevo 1、品牌 1、单实例 1。另有 `cargo fmt --check`、Clippy `-D warnings`、构建检查（见 `build-release.md`）。
-- 旧版 v0.1.0 真机已验证：只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 截图、自启动/静默/语言/检测更新、托盘左键/收起/事件退出、安装/升级/卸载。**v0.2.0（2026-12-19 已发布）的手动/曲线高温提示、手动基准、滑块位置与趋势开关改动未在真机界面执行降速或点击验证**（旧版进程占用单实例；由 76 项单测覆盖并用 CLI 验证更新检查）。
-- v0.1.0 已由 GitHub Actions 构建发布，并完成真实更新检查/下载校验（`LIVE_UPDATE_VERIFY_OK`）；**v0.2.0 已正式发布（2026-12-19）**，CI run `50425829183` 与 Release run `50426683336` 均 success；保留的 v0.1.0 构建 `--update-check` 实测返回“发现新版本 v0.2.0 / 可自动安装”，官方 v0.2.0 `--update-check` 返回“已是最新正式版本”，具体资产哈希与发布记录见 `build-release.md` 第 7 节。未验证项与剩余风险详见 `build-release.md` 与 `docs/todo/006-剩余验证与授权事项.md`；**设置页 GUI 点击安装→UAC→NSIS 向导的完整交互与 v0.2.0 新界面真机点击仍未由代理执行，由用户自行在应用内验证**。
+- **85 个 `cargo test --lib` 单元测试**（2026-12-19 本地改动后）：安全/曲线 38（状态机16 + 恢复12 + 高温/延迟读回6 + 曲线4）、fan_model 5（学习/预测/稳定窗口/持久化/sanitize）、更新校验/下载/签名状态 12、协议 8、设置 8、app 4（手动基准2 + 滑块范围1 + 预测格式1）、worker 3（历史采样/释放/1Hz节流）、门禁 3、通用监控 1、Clevo 1、品牌 1、单实例 1。另有 `cargo fmt --check`、Clippy `-D warnings`、完整构建与 `scripts/check.ps1` 见 `docs/todo/008-精准采样与转速自校准.md`。
+- 旧版 v0.1.0 真机已验证：只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 截图、自启动/静默/语言/检测更新、托盘左键/收起/事件退出、安装/升级/卸载。**v0.3.0（2026-12-19 正式发布）**已用受控真机程序验证 CPU 80%短时写入/稳态学习/恢复自动并截图自动模式新界面（85项单测）；鼠标拖动、设置重置未自动化，未做GPU降速/长期误差统计，详见 `fan-speed-calibration.md`。
+- v0.1.0、v0.2.0 已由 GitHub Actions 构建发布并完成真实更新检测/下载核验（`LIVE_UPDATE_VERIFY_OK`）；**v0.3.0 已正式发布（2026-12-19）**，v0.2.0 检测到 v0.3.0 的验证、CI/Release run 与官方资产哈希见 `build-release.md` 第8节。
