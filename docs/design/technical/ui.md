@@ -65,4 +65,4 @@
 
 - 使用应用内截图环境变量（仅开发测试）：`FAN_CONTROL_START_VIEW=dashboard|curve|settings`、`FAN_CONTROL_SCREENSHOT_PATH=<png>`、`FAN_CONTROL_SCREENSHOT_DELAY_MS`（可选 `KEEP_OPEN`）。`App::update` 到期发送 `ViewportCommand::Screenshot(UserData)`，在 `Event::Screenshot` 回调中把 `ColorImage` 编码为 PNG 保存；默认随后 `attempt_exit` 走安全退出（实测可退出并恢复自动）。不依赖前台窗口/屏幕捕获，避免干扰用户。
 - 已生成并检查：`docs/images/dashboard-light.png`、`dashboard-dark.png`、`curve-light.png`、`settings-light.png`、`settings-dark.png`（亮色默认与深色持久化加载均验证；中文/English 切换早期通过真实点击验证并保存 `language=en-US`，随后回切中文）。安装向导截图见 `update-installer.md`。
-- 旧版 v0.1.0 真机截图（`docs/images/` 现存图）记录的是修改前界面：设备温度 87–90°C、保护横幅、实际占空比、两路 RPM 与旧三按钮控制条/100% 下限。**本次 2026-12-18 修复后的界面未重新截图/真机点击**：运行时旧版 Fan-Control 仍占用单实例且未授权关闭用户进程；新逻辑由 76 个单元测试（含手动基准、滑块范围、趋势采样）、Clippy/格式检查与构建验证，视觉回归需在关闭旧进程后用新构建补做。
+- 现存 `docs/images/` 仍是 v0.1.0（修复前）真机截图：设备温度 87–90°C、旧横幅、实际占空比、两路 RPM 与旧三按钮控制条/100% 下限。**v0.2.0 已于 2026-12-19 正式发布，但新界面尚未重新截图或真机点击**：运行时旧版 Fan-Control 仍占用单实例，代理未关闭用户进程；新逻辑由 76 个单元测试（含手动基准、滑块范围、趋势采样）、Clippy/格式检查与构建验证，视觉回归需在关闭旧进程后用官方 v0.2.0 补做。

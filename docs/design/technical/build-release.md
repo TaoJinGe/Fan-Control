@@ -30,7 +30,7 @@
 
 发布后已通过 GitHub REST API 将 Release body 更新为与 `docs/releases/v0.1.0/README.md` 一致的正式发布说明（去除“发布前准备”旧句），并用更新后的说明文件替换了旧的 `RELEASE_NOTES-v0.1.0.md` 资产（旧资产 5,311 字节 → 新资产 5,895 字节）。标签 `v0.1.0` 未移动；EXE/安装包/SHA256SUMS 资产未改动。
 
-## 3. 本机最终构建结果（2026-12-18，scripts/build.ps1 通过）
+## 3. v0.1.0 时本机构建结果（2026-12-18，scripts/build.ps1 通过；v0.2.0 见第 7 节）
 
 - 检查：图标一致性 OK；`cargo fmt --check` OK；`cargo clippy --lib --bins --locked -- -D warnings` 0 警告；`cargo test --locked` 69 个单元测试通过（另有 0 个 doc test）；敏感模式扫描无命中。
 - 产物（`dist/`）：
@@ -66,7 +66,7 @@
 - **真实更新链路已验证（不启动安装向导）**：用临时示例程序对当前正式 Release `v0.1.0` 执行 `download_and_verify`，从 GitHub 真实下载 2,681,210 字节安装包，校验 `sha256=a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`、`signature=Unsigned`，记录进度事件并输出 `LIVE_UPDATE_VERIFY_OK`。该临时示例未提交（仅用于本地验证）。
 - **未真机验证**：低于 100% 的风扇降速写入（v0.1.0 原始真机验证仅做 100% 写读回/恢复自动；2026-12-18 后续修复已将高温锁存改为提示并允许手动/曲线，但未在真机点击或降速；当前设备 87–90°C，旧版进程占用单实例；≥75°C 档 80% 下限、不强制 100% 与 80°C 解除提示由确定性状态机测试覆盖）；真实 FnKey 抢写/睡眠恢复/恢复失败；非 Clevo 适配器硬件写入（架构上未提供）；**有更高版本可用时**设置页“检测更新→下载→点击安装→UAC→安装向导”的 UI 交互（本地夹具覆盖下载/校验/启动前再校验；真实 Release 的当前版本没有可用更新）；托盘右键菜单项与系统关机路径；UAC 以标准用户交互流程；GitHub Release 工作流的后续版本再次运行（v0.1.0 已成功运行一次）。
 - 代码签名证书未提供：EXE/安装程序未签名；应用内更新只接受官方来源 + 同 Release SHA-256 + 大小 + 无无效 Authenticode 签名，并在 UI 明确“未签名”。
-- 业务代码已按用户授权提交并推送到 `origin/main`（`4bc49d1`）；标签 `v0.1.0` 已推送并保持不可变；正式 Release 与 Actions 构建产物已发布。后续发布必须重新获得独立授权。
+- 业务代码已按用户授权提交并推送到 `origin/main`（`4bc49d1`）；标签 `v0.1.0` 已推送并保持不可变；正式 Release 与 Actions 构建产物已发布。后续发布必须重新获得独立授权（v0.2.0 的后续授权与结果见第 7 节）。
 
 ## 6. 源码行数与职责例外（2026-12-18 实测）
 
@@ -86,12 +86,24 @@
 
 其他未列文件均 ≤300 行。以上例外在验收时重新评估；不因行数做机械切割，保持行为与调用清晰。构建脚本不设固定行数硬门槛（遵循规则的推荐/评估/例外说明机制）。
 
-## 7. 2026-12-18 用户反馈修复（本地完成，未发布）
+## 7. 2026-12-18/19 用户反馈修复与 v0.2.0 正式发布
 
 - 触发：用户截图与反馈（启动即高温保护导致无法切手动、控制条与顶部“温度曲线”同名入口行为不一致、100% 滑块手柄在中点、希望关闭实时趋势降低占用），同时要求手动默认值随当前自动转速、不要把上次手动目标带回，并明确高温保护只提示、允许手动/曲线控制。
 - 状态机（`safety/{mod,engine,actions}.rs`）：移除高温锁存强制 floor=100 与软件控制自动写 100%/切回 Protect；`Protect` 仅固件自动提示；`takeover`/`set_targets`/`enable_curve` 在锁存下仍允许并保留锁存；80°C 才解除；`return_auto`/回退路径保留锁存按新读数更新；保留 40/60/80% 温度档下限、逐通道写读回、外部接管回退、Fault 与只读门禁、退出恢复确认。移除未被引用的 `fallback_after_release_failure`。
 - 界面：控制条移除同名“温度曲线”按钮，保留顶部导航（Curve 生效时控制条显示说明文字）；高温条改为提示并明确不阻止手动/曲线；`slider_spec` 防退化范围，100% 绘在最右端；设置页新增“仪表盘显示 → 实时趋势”开关；关闭时不调用 `charts::show`，worker 停止采样并释放历史容量；`reconcile_manual_targets` 在非 Manual 阶段把手动基准重置为当前实际占空比，首次 Manual 使用引擎确认目标。
 - 测试与检查（2026-12-18 本地实际运行）：`cargo test --lib` **76 passed**（新增/迁移：手动基准 2、滑块范围 1、趋势历史 2、设置旧文件兼容 1、高温接管 1）；`cargo fmt --check` 通过；`cargo clippy --lib --bins --locked -- -D warnings` 通过；`scripts/check.ps1` 全通过（图标一致性、敏感模式扫描、全部测试）。
-- 本地打包（2026-12-19 00:14 本机 `scripts/build.ps1` 完整通过，**未发布/未上传**）：`dist/Fan-Control.exe` 6,591,488 字节，SHA-256 `49e6a4b141a158d2825b03f0f4baf52ced9d588892252e8a7aa6b9b703590b16`；`dist/Fan-Control-Setup-0.1.0.exe` 2,679,780 字节，SHA-256 `a2c98b3b1326beb0f94bb9677e0de31d8ce648f8365213e33e475dc2465da6b6`。这些是本地未发布构建，与官方 Release v0.1.0 资产（见第 2 节）哈希不同，**不要**将它们当作官方 v0.1.0 附件。
-- 新构建只读冒烟：`dist/Fan-Control.exe --version` 输出 `Fan-Control 0.1.0`（exit 0）；`--probe`（不取单实例、不写硬件）exit 0，读得 HASEE N960SC / Clevo DCHU / 88°C 与 90°C / 100%（raw 255）/ 5234 与 5515 RPM / 写入校验通过；日志“没有调用任何写入函数”。未运行 `--write-test` 或 GUI 降速（旧进程在运行，且需用户明确确认）。
-- 真机/界面边界：当前桌面运行的是旧版已安装 Fan-Control（占用单实例），尝试启动新调试构建只进入单实例提示且未创建 worker；该测试子进程已终止，未触碰用户正在运行的旧进程。因此**新构建未在真机完成 GUI 点击、手动降速或新截图**；现存 `docs/images/` 是修复前截图。后续需由用户关闭旧进程（或授权安全退出）后再做真机验证并补截图；未获新授权前不提交、推送或发布。
+- 版本递增与本地打包：按“兼容的用户可见新功能 → MINOR 递增”将 `Cargo.toml`/`Cargo.lock` 从 `0.1.0` 升至 **`0.2.0`**，新增 `docs/releases/v0.2.0/README.md`。2026-12-19 09:30 本机 `scripts/build.ps1` 完整通过：本地 `dist/Fan-Control.exe` 6,590,976 字节，SHA-256 `b606472fd0bd6d5233aea6c694db11a6c33d831486529cee3cf1f124f9e456c0`；本地 `dist/Fan-Control-Setup-0.2.0.exe` 2,679,781 字节，SHA-256 `40db9120bee9251dcd78f139e83488bae9ae100f510d2400301568b9e723e453`。EXE `ProductVersion`/`FileVersion` 为 `0.2.0.0`，`--version` 输出 `Fan-Control 0.2.0`（exit 0）。本地与 Actions 独立构建，哈希不同但均有效，**官方附件以本版 Release 的 Actions 资产为准**。
+- 只读冒烟（新本地构建）：`dist/Fan-Control.exe --probe`（不取单实例、不写硬件）exit 0，读得 HASEE N960SC / Clevo DCHU / 87°C 与 90°C / 100%（raw 255）/ 5234 与 5501 RPM / 写入门禁通过；日志“没有调用任何写入函数”。未运行 `--write-test` 或 GUI 降速（旧进程在运行，需用户明确确认）。
+- **GitHub 发布闭环（2026-12-19，用户明确指示提交/推送/发布）**：提交 `75259ac977af311f1a4f522a4fd9ebd3d3aaf66d` `feat: Fan-Control v0.2.0 高温提示与界面修复` 推送到 `origin/main`；CI run `50425829183`（push main）success；推送 annotated tag `v0.2.0`（tag object `7c2aeb6ac2211b7d1bcb2a294dddd54fa59a325a` → commit `75259ac977af311f1a4f522a4fd9ebd3d3aaf66d`）；Release run `50426683336`（tag push）success，由 `gh release create` 创建正式 Release。Release id `488684515`，`published_at=2026-12-19T01:49:22Z`，非 draft、非 prerelease：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.2.0>。
+- **v0.2.0 官方 Actions 资产（已本地下载复算）**：
+
+| 资产 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control-Setup-0.2.0.exe` | 2,680,425 | `f20bc29d2efd9b424600ba148a53760e1c5a1e80a4494d16c241587d7d493712` |
+| `Fan-Control.exe` | 6,590,976 | `755b31e8c54560b521c176d3e58445adfb3661c8a8dad7f71c1bce2ab884b33f` |
+| `SHA256SUMS.txt` | 176 | `3918169179af987a87df71ed8f92b681ab0609bc392f0905bbcc8136aaeb2f6f` |
+| `RELEASE_NOTES-v0.2.0.md`（发布后更新） | 6,575 | `225cc990295d576f827c0851fdcf67c02049ac32fd6175d2048e718303d48349` |
+
+- 从官方 Release 下载 `Fan-Control.exe` 与 `Fan-Control-Setup-0.2.0.exe` 后复算 SHA-256，均与资产 `SHA256SUMS.txt` 及 GitHub API `digest` 一致（未签名仍如实显示为 Unsigned）。发布后已通过 API 将 Release body 更新为与 `docs/releases/v0.2.0/README.md` 一致的最终说明（含官方大小与哈希），并以“上传更新临时资产 → 删除旧说明资产 → 改名”替换 `RELEASE_NOTES-v0.2.0.md`（原 6,181 字节 → 新 6,575 字节）；标签 `v0.2.0` 未移动，安装包/绿色 exe/SHA256SUMS 未改动。
+- **真实更新检查（CLI，GitHub 线上）**：用版本递增前保留的 `Fan-Control 0.1.0` 构建运行 `--update-check`（exit 0）：当前 `v0.1.0`、最新正式版本 `v0.2.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.2.0.exe`（2,680,425 字节）+ `SHA256SUMS.txt`，并显示真实更新说明。官方下载的 `Fan-Control.exe 0.2.0 --update-check`（exit 0）返回最新正式版 `v0.2.0`、状态“已是最新正式版本”。**设置页 GUI 的“发现新版本→点击安装更新→下载进度→点击安装→UAC→NSIS 向导并升级”完整点击交互未由代理执行**（旧版 v0.1.0 进程仍在用户桌面运行，未关闭；用户将自行在应用内验证）；下载/校验/启动前再校验由真实 Release 下载核对与单元测试夹具覆盖。
+- 真机/界面边界：v0.2.0 新界面（两态控制条、高温提示文案、实时趋势开关、滑块位置）尚未重新截图或真机点击；现存 `docs/images/` 仍是修复前 v0.1.0 界面。**未在真机执行 <100% 风扇降速写入**，高温提示下降低转速的硬件散热风险由用户自行评估；其余真实 FnKey 抢写/睡眠恢复/恢复失败/关机路径仍待真机复现。签名状态：EXE/安装包未数字签名。

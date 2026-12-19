@@ -21,12 +21,12 @@
 
 ## 下载（Windows x64）
 
-- **推荐：** [`Fan-Control-Setup-0.2.0.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/Fan-Control-Setup-0.2.0.exe) — NSIS 图形安装向导。
-- [`Fan-Control.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/Fan-Control.exe) — 单文件绿色版，不依赖额外运行库。
-- [`SHA256SUMS.txt`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/SHA256SUMS.txt) — 安装包与绿色版的 SHA-256 校验和；下载后请对照该文件核对。
+- **推荐：** [`Fan-Control-Setup-0.2.0.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/Fan-Control-Setup-0.2.0.exe) — NSIS 图形安装向导，2,680,425 字节；SHA-256 `f20bc29d2efd9b424600ba148a53760e1c5a1e80a4494d16c241587d7d493712`。
+- [`Fan-Control.exe`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/Fan-Control.exe) — 单文件绿色版，不依赖额外运行库，6,590,976 字节；SHA-256 `755b31e8c54560b521c176d3e58445adfb3661c8a8dad7f71c1bce2ab884b33f`。
+- [`SHA256SUMS.txt`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/SHA256SUMS.txt) — 上述两个可执行文件的 SHA-256 校验和（176 字节；文件本身 SHA-256 `3918169179af987a87df71ed8f92b681ab0609bc392f0905bbcc8136aaeb2f6f`）。
 - [`RELEASE_NOTES-v0.2.0.md`](https://github.com/TaoJinGe/Fan-Control/releases/download/v0.2.0/RELEASE_NOTES-v0.2.0.md) — 本更新说明。
 
-官方资产由 GitHub Actions 从标签 `v0.2.0` 对应提交构建；唯一官方发布渠道：<https://github.com/TaoJinGe/Fan-Control/releases>。
+官方资产由 GitHub Actions 从标签 `v0.2.0`（提交 `75259ac977af311f1a4f522a4fd9ebd3d3aaf66d`）构建，独立于本机构建（哈希可不同但均有效）；唯一官方发布渠道：<https://github.com/TaoJinGe/Fan-Control/releases>（本版本：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.2.0>）。
 安装包与程序未进行数字签名（Windows 可能提示未知发布者），请只从官方 Release 附件下载并以 `SHA256SUMS.txt` 核对。
 
 ## 安装

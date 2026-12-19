@@ -13,4 +13,4 @@
 - 平台：Windows 10/11 x64；界面使用 Rust + egui/eframe + glow，不使用浏览器内核；默认亮色主题，可切换深色主题。
 - 真机验证环境：HASEE Computer N960SC（BIOS `1.07.02THZX`），Windows 10 Pro 19045，Intel i5-10400，NVIDIA RTX 2070。
 - 子主题文档：`docs/design/product/README.md` 与 `docs/design/technical/{README,hardware,safety,ui,system,update-installer,build-release}.md`。
-- 验证记录与未验证项：见 `docs/todo/006-剩余验证与授权事项.md` 与 `build-release.md`；v0.2.0 新界面未重新截图、真机降速未执行，详见 v0.2.0 发布记录与 `docs/todo/007-高温手动控制与界面修复.md`。
+- 验证记录与未验证项：见 `docs/todo/006-剩余验证与授权事项.md` 与 `build-release.md`；v0.2.0 新界面未重新截图、真机降速未执行，详见 v0.2.0 发布记录与已归档的 `docs/todo/completed/007-高温手动控制与界面修复.md`。

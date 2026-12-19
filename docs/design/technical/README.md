@@ -62,7 +62,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 | `assets/logo.svg` | 唯一原创品牌 SVG 源；`assets/generated/*` 为派生资源（由 `icon-gen --check` 验证一致） |
 | `installer/Fan-Control.nsi` | NSIS 安装/卸载向导（UTF-8 BOM）；见 `update-installer.md` |
 | `scripts/{check,build,release}.ps1` | 检查、可重复构建打包、发布（默认仅预检） |
-| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0 已由 CI run `50215613065`、Release run `50215734920` 验证；v0.2.0 发布记录见 `build-release.md`） |
+| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0：CI run `50215613065`、Release run `50215734920`；v0.2.0：CI run `50425829183`、Release run `50426683336`，均 success） |
 
 ## 4. 关键安全不变量
 
@@ -87,5 +87,5 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 ## 6. 验证策略摘要
 
 - **76 个 `cargo test --lib` 单元测试**：安全/曲线 36（状态机20 + 恢复12 + 曲线4）、更新校验/下载/签名状态 12、协议 8、设置 8、门禁 3、app 3（手动基准 2 + 滑块范围 1）、worker 2（趋势历史采样/释放）、通用监控 1、Clevo 1、品牌 1、单实例 1。另有 `cargo fmt --check`、Clippy `-D warnings`、构建检查（见 `build-release.md`）。
-- 旧版 v0.1.0 真机已验证：只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 截图、自启动/静默/语言/检测更新、托盘左键/收起/事件退出、安装/升级/卸载。**本次 2026-12-18 手动/曲线高温提示改动未在真机界面执行降速或点击验证**（旧版进程占用单实例；状态机由单测覆盖）。
-- v0.1.0 已由 GitHub Actions 构建发布，并完成真实更新检查/下载校验（`LIVE_UPDATE_VERIFY_OK`）；**v0.2.0 已正式发布**，v0.1.0 可检测到该版本，具体 CI/Release run、资产哈希与更新验证见 `build-release.md`。未验证项与剩余风险详见 `build-release.md` 第 5 节、`docs/todo/006-剩余验证与授权事项.md` 与 `docs/todo/007-高温手动控制与界面修复.md`；其中有更高版本可用时设置页点击安装进入 UAC/NSIS 向导的 UI 交互仍未真机验证。
+- 旧版 v0.1.0 真机已验证：只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 截图、自启动/静默/语言/检测更新、托盘左键/收起/事件退出、安装/升级/卸载。**v0.2.0（2026-12-19 已发布）的手动/曲线高温提示、手动基准、滑块位置与趋势开关改动未在真机界面执行降速或点击验证**（旧版进程占用单实例；由 76 项单测覆盖并用 CLI 验证更新检查）。
+- v0.1.0 已由 GitHub Actions 构建发布，并完成真实更新检查/下载校验（`LIVE_UPDATE_VERIFY_OK`）；**v0.2.0 已正式发布（2026-12-19）**，CI run `50425829183` 与 Release run `50426683336` 均 success；保留的 v0.1.0 构建 `--update-check` 实测返回“发现新版本 v0.2.0 / 可自动安装”，官方 v0.2.0 `--update-check` 返回“已是最新正式版本”，具体资产哈希与发布记录见 `build-release.md` 第 7 节。未验证项与剩余风险详见 `build-release.md` 与 `docs/todo/006-剩余验证与授权事项.md`；**设置页 GUI 点击安装→UAC→NSIS 向导的完整交互与 v0.2.0 新界面真机点击仍未由代理执行，由用户自行在应用内验证**。
