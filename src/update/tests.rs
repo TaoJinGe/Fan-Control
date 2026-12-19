@@ -152,19 +152,20 @@ fn parses_only_stable_semver() {
             patch: 3
         }
     );
-    assert_eq!(parse_stable_tag("0.1.0").unwrap(), current_version());
+    assert_eq!(
+        parse_stable_tag(env!("CARGO_PKG_VERSION")).unwrap(),
+        current_version()
+    );
     assert!(parse_stable_tag("v1.2").is_err());
     assert!(parse_stable_tag("v1.2.3-beta.1").is_err());
     assert!(parse_stable_tag("v01.2.3").is_err());
     assert!(parse_stable_tag("release-1").is_err());
     assert!(parse_stable_tag("v1.2.3+build").is_err());
-    assert!(
-        SemVer {
-            major: 0,
-            minor: 2,
-            patch: 0
-        } > current_version()
-    );
+    let older = parse_stable_tag("0.2.0").unwrap();
+    let newer = parse_stable_tag("0.2.1").unwrap();
+    let major = parse_stable_tag("1.0.0").unwrap();
+    assert!(newer > older, "补丁版本必须按数值比较");
+    assert!(major > newer, "主版本必须大于任意 0.x 版本");
 }
 
 #[test]

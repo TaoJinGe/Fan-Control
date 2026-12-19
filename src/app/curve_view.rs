@@ -47,8 +47,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     ui.label(
         RichText::new(t(
             lang,
-            "按最高通道温度查询折线得到目标转速；结果仍受 40/60/80% 安全下限与 85°C 高温保护约束。",
-            "The highest channel temperature is mapped through this polyline to a target duty; safety floors (40/60/80%) and 85°C protection still apply.",
+            "按最高通道温度查询折线得到目标转速；结果仍受 40/60/80% 温度档安全下限约束。85°C 以上会显示高温提示，但不会阻止启用或更新曲线。",
+            "The highest channel temperature is mapped through this polyline to a target duty; temperature-band safety floors (40/60/80%) still apply. At 85°C or above a high-temperature notice is shown, but it does not block enabling or updating the curve.",
         ))
         .size(12.5)
         .color(theme::muted()),
@@ -348,8 +348,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
                 .add_enabled(apply_enabled, theme::action_button(apply_label, true))
                 .on_disabled_hover_text(t(
                     lang,
-                    "当前不可启用：需要写入门禁通过、遥测正常且不处于高温保护或故障回退",
-                    "Unavailable: requires an eligible write gate, healthy telemetry, and no protection/fault state",
+                    "当前不可启用：需要写入门禁通过、遥测正常且不处于故障回退",
+                    "Unavailable: requires an eligible write gate, healthy telemetry, and no fault fallback",
                 ))
                 .clicked()
             {

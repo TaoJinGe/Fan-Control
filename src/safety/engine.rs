@@ -109,9 +109,8 @@ impl Engine {
     }
 
     pub(super) fn floor_percent_now(&self) -> u8 {
-        if self.protection_latch {
-            FLOOR_PROTECT_PERCENT
-        } else if self.floor_valid {
+        // 高温锁存只作提示，仍按温度档位给出安全下限（≥75°C 为 80%）。
+        if self.floor_valid {
             self.floor.percent()
         } else {
             FLOOR_LOW_PERCENT
@@ -158,13 +157,14 @@ impl Engine {
             .collect();
         let can_takeover = self.write_session
             && self.telemetry_ok
-            && !self.protection_latch
-            && matches!(self.phase, Phase::Auto | Phase::Curve);
+            && matches!(self.phase, Phase::Auto | Phase::Curve | Phase::Protect);
         let can_adjust = self.phase == Phase::Manual && self.write_session && self.telemetry_ok;
         let can_curve = self.write_session
             && self.telemetry_ok
-            && !self.protection_latch
-            && matches!(self.phase, Phase::Auto | Phase::Manual | Phase::Curve);
+            && matches!(
+                self.phase,
+                Phase::Auto | Phase::Manual | Phase::Curve | Phase::Protect
+            );
         let can_return_auto = self.write_session && self.owner == Owner::Software;
         let can_recover = self.phase == Phase::Fault && self.write_session;
         SafetySnapshot {
@@ -406,7 +406,7 @@ impl Engine {
             return;
         };
         if max >= PROTECT_ENTER_C {
-            self.enter_protection(at, false);
+            self.enter_protection();
             return;
         }
         self.update_latch_from_readings();
@@ -468,10 +468,8 @@ impl Engine {
             self.record_read_failure();
             return;
         };
-        if max >= PROTECT_ENTER_C {
-            self.enter_protection(at, true);
-            return;
-        }
+        // 高温锁存只提示：软件控制下也继续执行用户目标/曲线，不强制写 100%。
+        self.update_latch_from_readings();
         let floor = self.floor.percent();
         let desired: Vec<u8> = match self.phase {
             Phase::Manual => self
@@ -531,174 +529,47 @@ impl Engine {
         }
     }
 
+    /// 固件自动的高温提示状态：只读监测锁存，到 ≤80°C 才解除。
+    /// 用户可随时通过 `takeover` / `enable_curve` 进入软件控制。
     fn refresh_protect(&mut self, at: Instant) {
-        if !self.write_session || self.owner != Owner::Software {
-            let tel = match self.backend.read_telemetry() {
-                Ok(tel) => tel,
-                Err(_) => {
-                    self.record_read_failure();
-                    return;
-                }
-            };
-            let was_failing = self.read_failures > 0;
-            if !self.apply_telemetry(tel, at) {
-                self.record_read_failure();
-                return;
-            }
-            if was_failing {
-                self.notice = "遥测读取已恢复；继续高温保护监测。".to_string();
-            }
-            self.update_latch_from_readings();
-            if !self.protection_latch && self.phase == Phase::Protect {
-                self.phase = Phase::Auto;
-                self.owner = Owner::Firmware;
-                self.targets.clear();
-                self.last_error.clear();
-                self.notice =
-                    "最高温度已降至 80°C 或以下，高温保护解除，继续由固件自动控制。".to_string();
-            }
-            return;
-        }
-
-        // owner == Software：当前由本程序写入 100% 并持有保护锁存。
         let tel = match self.backend.read_telemetry() {
             Ok(tel) => tel,
             Err(_) => {
                 self.record_read_failure();
-                if self.read_failures >= READ_FAILURE_LIMIT {
-                    self.handle_software_read_failure(at);
-                }
                 return;
             }
         };
         let was_failing = self.read_failures > 0;
         if !self.apply_telemetry(tel, at) {
             self.record_read_failure();
-            if self.read_failures >= READ_FAILURE_LIMIT {
-                self.handle_software_read_failure(at);
-            }
             return;
         }
         if was_failing {
-            self.notice = "遥测读取已恢复；高温保护仍保持，软件目标 100%。".to_string();
+            self.notice = "遥测读取已恢复；继续高温保护提示。".to_string();
         }
-        let Some(max) = self.max_temp() else {
-            self.record_read_failure();
-            return;
-        };
-        if max <= PROTECT_RELEASE_C {
-            // 释放条件满足：先恢复固件自动并读回确认。
-            self.protection_latch = true;
-            match self.restore_auto_and_confirm(at) {
-                Ok(()) => {
-                    self.update_latch_from_readings();
-                    self.owner = Owner::Firmware;
-                    self.targets.clear();
-                    self.last_error.clear();
-                    if self.protection_latch {
-                        self.phase = Phase::Protect;
-                        self.notice = "保护解除条件已满足，但恢复自动后的读回仍需保持保护：已由固件自动控制。".to_string();
-                    } else {
-                        self.phase = Phase::Auto;
-                        self.notice =
-                            "高温保护解除：已恢复固件自动并读回确认，回到只读 AUTO。".to_string();
-                    }
-                    return;
-                }
-                Err(auto_err) => {
-                    self.fallback_after_release_failure(at, &auto_err);
-                    return;
-                }
-            }
-        }
-        // 保护仍锁存：核对软件写入的 100% 是否仍在；偏离视为固件重新接管。
-        let readings = self.readings.clone();
-        let targets = vec![100u8; self.fan_count];
-        if let Some(detail) = self.duty_mismatch(&readings, &targets) {
-            match self.restore_auto_and_confirm(at) {
-                Ok(()) => {
-                    self.owner = Owner::Firmware;
-                    self.targets.clear();
-                    self.last_error.clear();
-                    self.protection_latch = false;
-                    self.update_latch_from_readings();
-                    self.phase = if self.protection_latch {
-                        Phase::Protect
-                    } else {
-                        Phase::Auto
-                    };
-                    self.notice = format!(
-                        "高温保护期间检测到固件/FnKey 重新接管（{detail}）；已切回固件自动并显示实际读数，不再抢写 100%。"
-                    );
-                }
-                Err(auto_err) => {
-                    self.phase = Phase::Fault;
-                    self.owner = Owner::Unknown;
-                    self.targets.clear();
-                    self.telemetry_ok = false;
-                    self.last_error = format!(
-                        "高温保护期间检测到占空比偏离 100%（{detail}），恢复固件自动失败：{auto_err}；未重复抢写，请立即检查散热并重试恢复。"
-                    );
-                }
-            }
+        self.update_latch_from_readings();
+        if !self.protection_latch && self.phase == Phase::Protect {
+            self.phase = Phase::Auto;
+            self.owner = Owner::Firmware;
+            self.targets.clear();
+            self.last_error.clear();
+            self.notice =
+                "最高温度已降至 80°C 或以下，高温保护提示解除，继续由固件自动控制。".to_string();
         }
     }
 
-    /// 进入（或维持）高温保护锁存。
-    /// `from_software == true` 表示当前由本程序控制：立即写全部通道 100% 并读回。
-    pub(super) fn enter_protection(&mut self, at: Instant, from_software: bool) {
+    /// 固件自动进入高温保护提示。只锁存并切到提示态，不写目标占空比；
+    /// 锁存不再阻止用户接管或启用曲线。
+    pub(super) fn enter_protection(&mut self) {
         self.protection_latch = true;
         self.floor = FloorBand::High;
         self.floor_valid = true;
-        if from_software && self.write_session && self.owner == Owner::Software {
-            let targets = vec![100u8; self.fan_count];
-            match self.write_all_and_verify(&targets, at) {
-                Ok(()) => {
-                    self.phase = Phase::Protect;
-                    self.owner = Owner::Software;
-                    self.targets = targets;
-                    self.last_error.clear();
-                    self.notice = "最高温度达到 85°C：已立即写入两路 100% 并读回确认。".to_string();
-                    return;
-                }
-                Err(err) => match self.restore_auto_and_confirm(at) {
-                    Ok(()) => {
-                        self.phase = Phase::Protect;
-                        self.owner = Owner::Firmware;
-                        self.targets.clear();
-                        self.last_error.clear();
-                        self.update_latch_from_readings();
-                        if !self.protection_latch {
-                            self.phase = Phase::Auto;
-                            self.notice = format!(
-                                "最高温度达到 85°C：两路 100% 写入未确认（{err}），已恢复固件自动并读回确认；读回温度已不满足保护锁存条件，回到只读 AUTO。"
-                            );
-                        } else {
-                            self.notice = format!(
-                                "最高温度达到 85°C：两路 100% 写入未确认（{err}），已恢复固件自动并读回确认。"
-                            );
-                        }
-                        return;
-                    }
-                    Err(auto_err) => {
-                        self.phase = Phase::Fault;
-                        self.owner = Owner::Unknown;
-                        self.targets.clear();
-                        self.telemetry_ok = false;
-                        self.last_error = format!(
-                            "高温保护：两路 100% 写入未确认（{err}），恢复固件自动也失败（{auto_err}）。请立即关机检查散热。"
-                        );
-                        return;
-                    }
-                },
-            }
-        }
         if self.phase != Phase::Fault {
             self.phase = Phase::Protect;
             self.owner = Owner::Firmware;
             self.targets.clear();
             self.notice =
-                "最高温度达到 85°C，进入高温保护；AUTO 模式不写入目标占空比。".to_string();
+                "最高温度达到 85°C，已进入高温保护提示；固件自动不写入目标占空比，仍可切换手动控制。".to_string();
             self.update_latch_from_readings();
             if !self.protection_latch {
                 self.phase = Phase::Auto;
@@ -717,7 +588,6 @@ impl Engine {
                         self.phase = Phase::Auto;
                         self.owner = Owner::Firmware;
                         self.targets.clear();
-                        self.protection_latch = false;
                         self.update_latch_from_readings();
                         if self.protection_latch {
                             self.phase = Phase::Protect;
@@ -742,7 +612,6 @@ impl Engine {
             Ok(()) => {
                 self.owner = Owner::Firmware;
                 self.targets.clear();
-                self.protection_latch = false;
                 self.update_latch_from_readings();
                 self.last_error.clear();
                 if self.protection_latch {
@@ -786,7 +655,6 @@ impl Engine {
             Ok(()) => {
                 self.owner = Owner::Firmware;
                 self.targets.clear();
-                self.protection_latch = false;
                 self.update_latch_from_readings();
                 self.last_error.clear();
                 if self.protection_latch {

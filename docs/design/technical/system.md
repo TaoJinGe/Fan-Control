@@ -3,10 +3,10 @@
 ## 1. 设置文件
 
 - 位置：`%APPDATA%\Fan-Control\settings.json`；若环境变量 `FAN_CONTROL_DATA_DIR` 非空则使用该目录（仅用于测试隔离）。`settings::data_dir()` / `SettingsStore::default_location()` 实现。
-- `Settings { schema_version: 2, language: Option<Language>, auto_start: bool, silent_start: bool, theme: ThemeMode, curve: Vec<CurvePoint> }`，`#[serde(default)]`；未知/缺失字段使用默认。`ThemeMode::{Light（默认）, Dark}`；`Language::{ZhCn, EnUs}`。
+- `Settings { schema_version: 2, language: Option<Language>, auto_start: bool, silent_start: bool, theme: ThemeMode, show_trends: bool, curve: Vec<CurvePoint> }`，`#[serde(default)]`；未知/缺失字段使用默认。`ThemeMode::{Light（默认）, Dark}`；`show_trends` 默认 `true`（旧设置缺少该字段也开启）；`Language::{ZhCn, EnUs}`。
 - `load()`：文件不存在→默认值无警告；JSON 无效/读取失败→默认值+warning，且**不覆盖原文件**；`sanitize()`：旧 schema 升级到 2；曲线经 `normalize_curve`，非法则回退 `default_curve()` 并给出 warning。
 - `save()`：创建目录 → 写 `settings.json.tmp` → `write_all` + `sync_all` → `rename` 覆盖；rename 失败删除临时文件并返回错误。
-- 测试：`settings::tests` 覆盖缺失默认（主题 Light）、保存/读取往返、损坏文件回退且不覆盖、非法曲线回退、语言代码大小写往返、自启动命令加引号、主题往返与旧文件无 theme 字段回退 Light（schema 升级）。
+- 测试：`settings::tests` 覆盖缺失默认（主题 Light、实时趋势开启）、保存/读取往返（含 `show_trends=false`）、损坏文件回退且不覆盖、非法曲线回退、语言代码大小写往返、自启动命令加引号、主题往返与旧文件无 theme 字段回退 Light（schema 升级）；新测试校验缺少 `show_trends` 的旧 JSON 默认开启、关闭状态可往返。
 
 ## 2. 语言
 
@@ -20,17 +20,18 @@
 - `set_autostart(enabled, exe_path)`：启用 `create_subkey` + `set_value`；禁用 `delete_value`（值或键不存在视为成功）。`autostart_value()` 用于诊断。
 - `App::set_auto_start`：先写注册表，成功才改 settings 并 `save_settings()`；保存失败恢复旧 settings 并回滚注册表（`set_autostart(previous)`），并设置 `settings_message` 错误。启动时若 `settings.auto_start` 为真，`App::new` 再写一次当前 exe 路径（升级/移动后仍指向当前程序）。
 - `App::set_silent_start`：仅持久化 bool；失败回滚内存值。静默启动与自启动互相独立。`hidden = settings.silent_start || args.contains("--silent")`。
+- `App::set_show_trends`：设置页“仪表盘显示 → 实时趋势”开关（默认开）；先改内存并 `save_settings()`，失败回滚并报错；保存成功发送 `Command::SetTrendsEnabled(enabled)`。关闭后 worker 立即清空并释放历史样本，后续 tick 不追加；监控页也不再创建趋势卡片。
 - 实测（HASEE N960SC，2026-12-18）：真实点击开关打开后 `Run\Fan-Control = "D:\编程\Fan-Control\target\debug\Fan-Control.exe"`，settings.auto_start=true；再次关闭后 Run 值被删除、auto_start=false。`silent_start=true` 保存后普通启动：窗口 `visible=False`（EnumWindows + IsWindowVisible），进程存活，托盘图标出现；点击托盘图标窗口恢复可见（实测）。
 - 隐藏时 worker 自适应轮询：`WorkerHandle::set_visible(false)` 且阶段不属于 `Owner::Software`（Auto/Protect 固件）时，轮询间隔由 1s 降为 3s（`HIDDEN_POLL_INTERVAL`）；手动/曲线控制仍保持 1s；恢复显示时发送 `Command::Refresh` 立即刷新。实测 release 隐藏空闲 CPU 约 0.94% 单核（15s 采样），WS 111.3MB / Private 141.4MB。
 
 ## 4. 唯一控制线程 `src/worker.rs`
 
-- `WorkerHandle::spawn(curve)` 创建共享 `RuntimeSnapshot`（Arc<Mutex>）；线程 `fan-control-worker` 打开 Clevo 适配器（不可用时注入 `MonitorOnlyBackend`，保持安全状态机只读）、通用监控、NVML；设置初始曲线；启动即 `engine.tick` 完成安全初始化。
-- 循环：`rx.recv_timeout(timeout)`；`Command::{Takeover, SetTargets, EnableCurve, SetCurve, ReturnAuto, Recover, Refresh, Shutdown(reply)}`；超时→`tick(now)`；间隔按可见性/软件控制状态计算。`Shutdown` 处理：`engine.shutdown(now)` → 发布快照 → 回复 `ShutdownReport`；**ok 才退出线程**，失败继续存活（`worker_alive=true`，重置 last_tick）以便用户重试恢复；UI 的 `WorkerHandle::shutdown()` 仅在 report.ok 时 join，否则返回失败并保持线程。
+- `WorkerHandle::spawn(curve, trends_enabled)` 创建共享 `RuntimeSnapshot`（Arc<Mutex>）；线程 `fan-control-worker` 打开 Clevo 适配器（不可用时注入 `MonitorOnlyBackend`，保持安全状态机只读）、通用监控、NVML；设置初始曲线；启动即 `engine.tick` 完成安全初始化。`App::new` 传入 `settings.show_trends`，启动时即按设置决定是否记录趋势。
+- 循环：`rx.recv_timeout(timeout)`；`Command::{Takeover, SetTargets, EnableCurve, SetCurve, SetTrendsEnabled, ReturnAuto, Recover, Refresh, Shutdown(reply)}`；超时→`tick(now)`；间隔按可见性/软件控制状态计算。`SetTrendsEnabled(false)` 通过 `apply_trends_enabled` 将历史替换为 `Vec::new()`（释放样本容量），关闭时 `push_history_sample` 不追加；重新开启后从后续新鲜样本累积，上限 120。`Shutdown` 处理：`engine.shutdown(now)` → 发布快照 → 回复 `ShutdownReport`；**ok 才退出线程**，失败继续存活（`worker_alive=true`，重置 last_tick）以便用户重试恢复；UI 的 `WorkerHandle::shutdown()` 仅在 report.ok 时 join，否则返回失败并保持线程。
 - `RuntimeSnapshot` 字段：started_at、safety：SafetySnapshot、identity、adapter_available、unavailable_reason、gpu_name、nvml_temp_c、generic_cpu_temp_c、memory、history（最多 120 个 `Sample{t, cpu_temp_c, gpu_temp_c, rpms}`）、action_error、worker_alive、tick_count。`snapshot()` 克隆返回给 UI；`apply_action` 成功清 action_error，失败写入消息。
-- 温度来源优先级：有 Clevo 通道 → `channels[0]`/`channels[1]` 温度，不查 sysinfo/NVML；无通道 → sysinfo 通用 CPU 与 NVML GPU。历史只在新鲜样本（有通道时 telemetry_ok；无通道时有任一通用温度）追加。
+- 温度来源优先级：有 Clevo 通道 → `channels[0]`/`channels[1]` 温度，不查 sysinfo/NVML；无通道 → sysinfo 通用 CPU 与 NVML GPU。历史只在 `trends_enabled` 且新鲜样本（有通道时 telemetry_ok；无通道时有任一通用温度）追加；关闭时快照 `history` 始终为空，监控页不绘制趋势图。其余硬件轮询/安全写入不因该开关改变。
 - Panic 兜底：`run_worker` 内用 `catch_unwind(AssertUnwindSafe(...))` 包裹循环；若 worker 内部 panic，调用 `emergency_shutdown`（`engine.shutdown` 尽力恢复并发布快照/worker_alive=false）。`WorkerHandle::drop`：若线程仍在（UI 非正常销毁），发送 Shutdown 并等待最多 6s；仅 ok 才 join，否则分离线程。`App::on_exit` 在未 exiting 时再尝试 shutdown。
-- 测试：`worker` 模块无独立自动化测试（依赖真实后端/线程时序）；安全/设置逻辑已由 engine 与 settings 单测覆盖；真实启动/刷新/退出通过 GUI 实测。
+- 测试：`worker` 新增 2 个确定性单测覆盖“关闭时不追加/开启后容量上限 120”与“关闭立即释放历史容量”；安全/设置逻辑由 engine、app 与 settings 单测覆盖；真实启动/刷新/退出仍依赖 GUI/真机实测（本次新界面未在真机运行）。
 
 ## 5. 单实例 `src/single_instance.rs`
 

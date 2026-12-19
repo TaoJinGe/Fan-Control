@@ -1,4 +1,4 @@
-//! 设置页：开机自启动、静默启动、语言、版本与 GitHub Releases 更新、硬件与安全信息。
+//! 设置页：开机自启动、静默启动、语言、主题、实时趋势、版本更新与硬件安全信息。
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
@@ -171,7 +171,40 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     }
     ui.add_space(12.0);
 
-    // 4. 版本与更新
+    // 4. 仪表盘显示：实时趋势（关闭后停止绘制和历史采样）
+    let mut trends_changed: Option<bool> = None;
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        section_title(ui, lang, "仪表盘显示", "Dashboard display");
+        ui.add_space(4.0);
+        let mut show_trends = app.settings.show_trends;
+        if switch_row(
+            ui,
+            lang,
+            "实时趋势",
+            "Live trends",
+            "在监控页显示最近 120 秒温度与 RPM 曲线；关闭后不绘制趋势区域，后台也停止历史采样并释放样本，降低资源占用",
+            "Show the latest 120 seconds of temperature and RPM charts on the monitor page; when off, the chart area is not drawn and background history sampling stops",
+            &mut show_trends,
+        ) {
+            trends_changed = Some(show_trends);
+        }
+        ui.label(
+            RichText::new(t(
+                lang,
+                "默认开启。关闭后监控页只保留温度、内存、控制模式与风扇滑块等核心内容；重新开启后从新的真实读数开始采样。",
+                "Enabled by default. When off, the monitor keeps core readings, controls and fan sliders; re-enabling starts sampling again from fresh real readings.",
+            ))
+            .size(11.5)
+            .color(theme::faint()),
+        );
+    });
+    if let Some(enabled) = trends_changed {
+        app.set_show_trends(enabled);
+    }
+    ui.add_space(12.0);
+
+    // 5. 版本与更新
     let mut do_check = false;
     let mut do_install = false;
     let mut do_retry_install = false;
@@ -446,8 +479,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
         ui.label(
             RichText::new(t(
                 lang,
-                "安全边界：写入门禁未通过时不写入未知硬件接口；手动目标不会在重启后恢复；关闭、托盘退出与睡眠恢复都会先恢复固件自动并读回确认。85°C 高温保护锁存，80°C 以下解除。",
-                "Safety boundary: unknown hardware is never written; manual targets never survive a restart; close, tray exit and resume all restore firmware auto and read back; protection latches at 85°C and releases at 80°C.",
+                "安全边界：写入门禁未通过时不写入未知硬件接口；手动目标不会在重启后恢复；关闭、托盘退出与睡眠恢复都会先恢复固件自动并读回确认。85°C 高温保护仅作提示（80°C 以下解除），不阻止手动/曲线控制，但仍受安全下限与读回校验约束。",
+                "Safety boundary: unknown hardware is never written; manual targets never survive a restart; close, tray exit and resume all restore firmware auto and read back. The 85°C high-temperature notice (clears at 80°C) does not block Manual or Fan curve control, but safety floors and read-back checks still apply.",
             ))
             .size(11.5)
             .color(theme::faint()),

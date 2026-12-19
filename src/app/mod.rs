@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Align2, Layout, Margin, RichText, ViewportCommand};
 
 use crate::brand;
-use crate::safety::{CurvePoint, Owner, Phase};
+use crate::safety::{CurvePoint, Owner, Phase, SafetySnapshot};
 use crate::settings::{self, Language, Settings, SettingsStore, ThemeMode};
 use crate::tray::{self, TrayController};
 use crate::worker::{Command, RuntimeSnapshot, WorkerHandle};
@@ -121,6 +121,41 @@ pub struct App {
     screenshot_requested: bool,
 }
 
+/// 非 Manual 阶段始终把手动滑块基准重置为当前实际占空比（按安全下限钳制），
+/// 因此“手动→硬件自动→手动”不会恢复上一次的手动目标；首次进入 Manual 时
+/// 再以引擎确认的 `targets` 为准。
+fn reconcile_manual_targets(
+    manual_targets: &mut Vec<u8>,
+    last_phase: &mut Phase,
+    safety: &SafetySnapshot,
+) {
+    let n = safety.channels.len();
+    if n == 0 {
+        manual_targets.clear();
+        *last_phase = safety.phase;
+        return;
+    }
+    let entering_manual = safety.phase == Phase::Manual && *last_phase != Phase::Manual;
+    if entering_manual && safety.targets.len() == n {
+        *manual_targets = safety.targets.clone();
+    } else if safety.phase != Phase::Manual || manual_targets.len() != n {
+        *manual_targets = safety
+            .channels
+            .iter()
+            .map(|channel| channel.duty_percent.min(100))
+            .collect();
+    }
+    let floor = safety.floor_percent.max(1);
+    for target in manual_targets.iter_mut() {
+        if *target < floor {
+            *target = floor;
+        } else if *target > 100 {
+            *target = 100;
+        }
+    }
+    *last_phase = safety.phase;
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -135,7 +170,7 @@ impl App {
         theme::install(&cc.egui_ctx, settings.theme);
         let logo = brand::load_logo_texture(&cc.egui_ctx);
         let logo_small = brand::load_logo_texture_small(&cc.egui_ctx);
-        let worker = WorkerHandle::spawn(settings.curve.clone());
+        let worker = WorkerHandle::spawn(settings.curve.clone(), settings.show_trends);
         let mut warnings = settings_warning;
         let tray = match tray::create(&cc.egui_ctx, language) {
             Ok(tray) => Some(tray),
@@ -310,6 +345,44 @@ impl App {
         }
     }
 
+    /// 切换实时趋势显示并持久化；关闭后通知 worker 停止采样并释放已保存趋势。
+    pub fn set_show_trends(&mut self, enabled: bool) {
+        if self.settings.show_trends == enabled {
+            return;
+        }
+        let previous = self.settings.show_trends;
+        self.settings.show_trends = enabled;
+        if let Err(err) = self.save_settings() {
+            self.settings.show_trends = previous;
+            self.settings_message = Some((
+                format!(
+                    "{}：{err}",
+                    i18n::t(self.language, "保存设置失败", "Failed to save settings")
+                ),
+                true,
+            ));
+            return;
+        }
+        self.worker.send(Command::SetTrendsEnabled(enabled));
+        self.settings_message = Some((
+            i18n::t(
+                self.language,
+                if enabled {
+                    "已开启实时趋势：监控页将显示最近 120 秒趋势"
+                } else {
+                    "已关闭实时趋势：监控页不再绘制趋势，后台也已停止历史采样"
+                },
+                if enabled {
+                    "Live trends enabled: the monitor page will show the latest 120 seconds"
+                } else {
+                    "Live trends disabled: charts are hidden and background history sampling has stopped"
+                },
+            )
+            .to_string(),
+            false,
+        ));
+    }
+
     /// 切换明暗主题（亮色为默认/白天主题），即时生效并持久化。
     pub fn set_theme(&mut self, ctx: &egui::Context, mode: ThemeMode) {
         if self.theme_mode == mode {
@@ -404,35 +477,7 @@ impl App {
     }
 
     fn sync_manual_targets(&mut self, snap: &RuntimeSnapshot) {
-        let safety = &snap.safety;
-        if safety.channels.is_empty() {
-            self.manual_targets.clear();
-            self.last_phase = safety.phase;
-            return;
-        }
-        let n = safety.channels.len();
-        if self.manual_targets.len() != n {
-            self.manual_targets = safety
-                .channels
-                .iter()
-                .map(|c| c.duty_percent.clamp(40, 100))
-                .collect();
-        }
-        if safety.phase == Phase::Manual
-            && self.last_phase != Phase::Manual
-            && safety.targets.len() == n
-        {
-            self.manual_targets = safety.targets.clone();
-        }
-        let floor = safety.floor_percent.max(1);
-        for target in &mut self.manual_targets {
-            if *target < floor {
-                *target = floor;
-            } else if *target > 100 {
-                *target = 100;
-            }
-        }
-        self.last_phase = safety.phase;
+        reconcile_manual_targets(&mut self.manual_targets, &mut self.last_phase, &snap.safety);
     }
 
     fn header_ui(&mut self, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
@@ -876,5 +921,80 @@ impl eframe::App for App {
         if !self.exiting {
             let _ = self.worker.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safety::ChannelState;
+
+    fn safety_with(phase: Phase, duty: [u8; 2], targets: Vec<u8>) -> SafetySnapshot {
+        let mut safety = SafetySnapshot::empty(Some(Instant::now()));
+        safety.phase = phase;
+        safety.floor_percent = 80;
+        safety.targets = targets;
+        safety.channels = duty
+            .into_iter()
+            .enumerate()
+            .map(|(index, duty_percent)| ChannelState {
+                index,
+                temperature_c: 88.0,
+                duty_percent,
+                rpm: 5000,
+                valid: true,
+            })
+            .collect();
+        safety
+    }
+
+    #[test]
+    fn manual_baseline_follows_actual_duty_after_returning_to_auto() {
+        let mut targets = vec![80, 80];
+        let mut last = Phase::Manual;
+        let safety = safety_with(Phase::Auto, [100, 100], Vec::new());
+        reconcile_manual_targets(&mut targets, &mut last, &safety);
+        assert_eq!(targets, vec![100, 100], "回到自动后必须丢弃旧的手动目标");
+        assert_eq!(last, Phase::Auto);
+
+        let safety = safety_with(Phase::Protect, [95, 90], Vec::new());
+        reconcile_manual_targets(&mut targets, &mut last, &safety);
+        assert_eq!(targets, vec![95, 90]);
+
+        // 再次接管时提交当前实际占空比，而不是之前调低的 80%。
+        let safety = safety_with(Phase::Manual, [95, 90], vec![95, 90]);
+        reconcile_manual_targets(&mut targets, &mut last, &safety);
+        assert_eq!(targets, vec![95, 90]);
+    }
+
+    #[test]
+    fn manual_drag_value_is_kept_while_manual() {
+        let mut targets = vec![90, 90];
+        let mut last = Phase::Manual;
+        let safety = safety_with(Phase::Manual, [100, 100], vec![100, 100]);
+        reconcile_manual_targets(&mut targets, &mut last, &safety);
+        assert_eq!(
+            targets,
+            vec![90, 90],
+            "Manual 阶段不能用旧快照覆盖正在调节的值"
+        );
+        targets[0] = 70;
+        reconcile_manual_targets(&mut targets, &mut last, &safety);
+        assert_eq!(targets, vec![80, 90], "低于当前安全下限的目标仍需钳制");
+    }
+
+    #[test]
+    fn slider_range_never_collapses_at_100_floor() {
+        let (range, editable) = dashboard::slider_spec(80, true);
+        assert_eq!(range, 80..=100);
+        assert!(editable, "80% 档位的手动滑块可编辑");
+
+        let (range, editable) = dashboard::slider_spec(100, true);
+        assert_eq!(range, 0..=100, "不能生成 100..=100 的单点范围");
+        assert!(!editable, "下限为 100% 时不可拖动");
+
+        let (range, editable) = dashboard::slider_spec(100, false);
+        assert_eq!(range, 0..=100);
+        assert!(!editable);
     }
 }

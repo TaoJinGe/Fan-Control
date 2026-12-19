@@ -6,13 +6,13 @@ FLOW_ID：UPD_CHECK_001
 触发点：`UpdateUi::start_check` → 后台线程 `UpdateClient::default().check()` → `UpdateEvent::CheckDone` → `UpdateUi::poll`
 客户端文件：`src/app/update_ui.rs`、`src/app/settings_page.rs`、`src/update/mod.rs`、`src/cli.rs`
 客户端函数或事件：`UpdateClient::check`、`get_json_limited`、`parse_release`、`parse_stable_tag`、`validate_asset_url`、`show_release`
-API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.1.0，15s 超时、响应≤1MiB）
+API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.2.0，15s 超时、响应≤1MiB）
 服务端核心文件：不适用（GitHub 托管）
 数据影响：只读网络响应；内存 `last_outcome`/`UpdateState`（UpToDate/Available/NoRelease/Failed）；不写设置/文件/硬件
 状态变化：Idle→Checking→Available（有新正式版且展示 installer/checksums 信息）/UpToDate/NoRelease/Failed；仅 available 且 installable 时“安装更新”按钮可用；非正式、draft、prerelease、非法资产 URL 被拒绝/忽略
 关联功能：UPD_DOWNLOAD_002、UPD_INSTALL_003、UI_SETTINGS_003、INST_BUILD_004
 风险等级：中（更新源信任）
-验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（17 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 正式 Release `v0.1.0` 发布后，`dist/Fan-Control.exe --update-check` 实测返回最新正式版 `v0.1.0`、状态“已是最新正式版本”（`available=false`）；有更高版本时的 `Available` 分支仍仅由单测/夹具覆盖
+验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（12 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 正式 Release `v0.1.0` 发布后，`dist/Fan-Control.exe --update-check` 实测返回最新正式版 `v0.1.0`、状态“已是最新正式版本”（`available=false`）；2026-12-19 `v0.2.0` 发布后旧版本可检测到更新，结果补充见发布记录
 状态：已实现；真实 API 的 `NoRelease` 与 `UpToDate`（v0.1.0）均已验证；`Available`（有更新的更高版本）真机 UI 场景未验证
 
 FLOW_ID：UPD_DOWNLOAD_002

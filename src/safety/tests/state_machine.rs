@@ -37,8 +37,19 @@ fn initialize_restores_auto_then_protects_at_high_temp() {
     assert_eq!(snap.phase, Phase::Protect);
     assert_eq!(snap.owner, Owner::Firmware);
     assert!(snap.protection_latched);
-    assert_eq!(snap.floor_percent, 100);
+    assert_eq!(
+        snap.floor_percent, 80,
+        "高温锁存只作提示，安全下限仍按 ≥75°C 档位"
+    );
     assert!(snap.full_blast_confirmed);
+    assert!(
+        snap.can_takeover,
+        "固件自动的高温提示状态必须允许切换手动控制"
+    );
+    assert!(
+        snap.can_curve,
+        "固件自动的高温提示状态必须允许进入曲线页启用"
+    );
     assert_eq!(snap.channels.len(), 2);
     assert_eq!(snap.channels[0].temperature_c, 90.0);
     let s = state.lock().unwrap();
@@ -160,40 +171,7 @@ fn external_takeover_restores_auto_once_without_fighting() {
 }
 
 #[test]
-fn manual_high_temp_full_blasts_then_releases_to_auto() {
-    let (mut engine, state, t0) = eligible_engine([60.0, 60.0], 60, 60);
-    engine
-        .takeover(&[50, 50], t0 + Duration::from_secs(1))
-        .unwrap();
-    set_temps(&state, [86.0, 60.0]);
-    let snap = tick_at(&mut engine, t0, 2);
-    assert_eq!(snap.phase, Phase::Protect);
-    assert_eq!(snap.owner, Owner::Software);
-    assert_eq!(snap.targets, vec![100, 100]);
-    assert!(snap.protection_latched);
-    assert!(snap.full_blast_confirmed);
-    assert!(!snap.can_adjust);
-    assert!(!snap.can_takeover);
-    let writes = state.lock().unwrap().writes.clone();
-    assert_eq!(&writes[writes.len() - 2..], &[(0, 255), (1, 255)]);
-    let write_count = writes.len();
-
-    // 温度仍在 80°C 以上：保持锁存，不重复写。
-    tick_at(&mut engine, t0, 3);
-    assert_eq!(state.lock().unwrap().writes.len(), write_count);
-
-    set_temps(&state, [80.0, 60.0]);
-    let snap = tick_at(&mut engine, t0, 4);
-    assert_eq!(snap.phase, Phase::Auto);
-    assert_eq!(snap.owner, Owner::Firmware);
-    assert!(!snap.protection_latched);
-    assert!(snap.targets.is_empty());
-    let restores = state.lock().unwrap().restore_calls;
-    assert!(restores >= 2, "解除保护前必须恢复固件自动并读回确认");
-}
-
-#[test]
-fn curve_mode_applies_curve_recomputes_and_enters_protection() {
+fn curve_mode_recomputes_and_high_temp_keeps_curve_with_latch() {
     let (mut engine, state, t0) = eligible_engine([50.0, 50.0], 60, 60);
     let points = vec![
         CurvePoint {
@@ -229,8 +207,11 @@ fn curve_mode_applies_curve_recomputes_and_enters_protection() {
 
     set_temps(&state, [86.0, 60.0]);
     let snap = tick_at(&mut engine, t0, 4);
-    assert_eq!(snap.phase, Phase::Protect);
+    assert_eq!(snap.phase, Phase::Curve, "曲线模式在高温提示期间保持生效");
     assert_eq!(snap.owner, Owner::Software);
+    assert!(snap.protection_latched);
+    assert_eq!(snap.floor_percent, 80);
+    assert!(snap.can_curve);
     assert_eq!(snap.targets, vec![100, 100]);
     assert!(snap.full_blast_confirmed);
 }
@@ -258,16 +239,6 @@ fn curve_output_is_clamped_to_safety_floor() {
         vec![40, 40],
         "曲线请求 15% 必须被 40% 下限提升"
     );
-}
-
-#[test]
-fn curve_enable_is_rejected_during_protection() {
-    let (mut engine, state, t0) = eligible_engine([90.0, 88.0], 100, 100);
-    let err = engine
-        .enable_curve(default_curve(), t0 + Duration::from_secs(1))
-        .unwrap_err();
-    assert!(err.message.contains("高温保护"));
-    assert!(state.lock().unwrap().writes.is_empty());
 }
 
 #[test]
@@ -341,20 +312,6 @@ fn set_targets_requires_manual_mode_and_return_auto_releases() {
     let again = engine.return_auto(t0 + Duration::from_secs(3)).unwrap();
     assert_eq!(again.phase, Phase::Auto);
     assert_eq!(state.lock().unwrap().restore_calls, restores_before + 1);
-}
-
-#[test]
-fn takeover_is_rejected_when_temperature_already_at_protect_threshold() {
-    let (mut engine, state, t0) = eligible_engine([50.0, 55.0], 60, 60);
-    // 绕过周期 tick，直接把遥测温度改到 85°C 后尝试接管：动作前的新鲜读取应拦截。
-    set_temps(&state, [85.0, 60.0]);
-    let err = engine
-        .takeover(&[60, 60], t0 + Duration::from_secs(1))
-        .unwrap_err();
-    assert!(err.message.contains("高温保护"));
-    assert_eq!(engine.snapshot().phase, Phase::Protect);
-    assert!(engine.snapshot().protection_latched);
-    assert!(state.lock().unwrap().writes.is_empty());
 }
 
 #[test]

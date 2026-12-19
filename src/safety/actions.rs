@@ -38,7 +38,8 @@ impl Engine {
         }
     }
 
-    /// 自动/曲线 → 手动：唯一的手动接管入口，绝不自动触发。
+    /// 自动/曲线/固件自动的高温提示 → 手动：唯一的手动接管入口，绝不自动触发。
+    /// 高温锁存只提示，不阻止用户接管；接管成功后仍按温度档位下限钳制目标。
     pub fn takeover(
         &mut self,
         percentages: &[u8],
@@ -46,9 +47,6 @@ impl Engine {
     ) -> Result<SafetySnapshot, SafetyError> {
         if !self.initialized {
             return Err(self.reject("控制后台尚未完成初始化"));
-        }
-        if self.phase == Phase::Protect || self.protection_latch {
-            return Err(self.reject("高温保护中，禁止手动接管"));
         }
         if self.phase == Phase::Fault {
             return Err(self.reject("故障回退中，禁止手动接管，请先重试恢复固件自动"));
@@ -70,15 +68,8 @@ impl Engine {
         if let Err(err) = self.read_fresh_for_action(at) {
             return Err(self.reject(format!("接管前读取遥测失败，未执行写入：{err}")));
         }
-        if let Some(max) = self.max_temp() {
-            if max >= PROTECT_ENTER_C {
-                self.enter_protection(at, self.owner == Owner::Software);
-                return Err(self.reject(format!(
-                    "最高温度 {max:.0}°C 已达 {}°C，进入高温保护，禁止手动接管",
-                    PROTECT_ENTER_C as u8
-                )));
-            }
-        }
+        // 新鲜读取后仍可接管；只更新提示锁存，不转回 Protect，也不强写 100%。
+        self.update_latch_from_readings();
         let floor = self.floor.percent();
         let desired: Vec<u8> = percentages
             .iter()
@@ -90,15 +81,19 @@ impl Engine {
                 self.owner = Owner::Software;
                 let clamped = desired != percentages;
                 self.targets = desired;
-                self.protection_latch = false;
                 self.last_error.clear();
-                self.notice = if clamped {
+                let base = if clamped {
                     format!(
                         "已接管：请求低于当前安全下限，已按 {} 应用并读回确认。",
                         self.fmt_targets_now()
                     )
                 } else {
                     format!("已接管并应用 {}，读回一致。", self.fmt_targets_now())
+                };
+                self.notice = if self.protection_latch {
+                    format!("{base} 当前仍有高温保护提示；可继续拖动滑块调速。")
+                } else {
+                    base
                 };
                 Ok(self.snapshot())
             }
@@ -123,7 +118,7 @@ impl Engine {
             return Err(self.reject("控制后台尚未完成初始化"));
         }
         if self.phase == Phase::Protect {
-            return Err(self.reject("高温保护中，禁止手动调速"));
+            return Err(self.reject("当前为固件自动的高温提示状态，请先点击“手动控制”接管"));
         }
         if self.phase == Phase::Auto {
             return Err(self.reject("当前为固件自动模式，请先点击“手动控制”接管"));
@@ -151,15 +146,8 @@ impl Engine {
         if self.phase != Phase::Manual {
             return Err(self.reject("控制状态已变化，请按操作前的状态重试"));
         }
-        if let Some(max) = self.max_temp() {
-            if max >= PROTECT_ENTER_C {
-                self.enter_protection(at, true);
-                return Err(self.reject(format!(
-                    "最高温度 {max:.0}°C 已达 {}°C，已触发高温保护并禁止手动调速",
-                    PROTECT_ENTER_C as u8
-                )));
-            }
-        }
+        // 高温提示锁存期间仍允许手动调速；下面的安全下限与读回校验照常生效。
+        self.update_latch_from_readings();
         let floor = self.floor.percent();
         let desired: Vec<u8> = percentages
             .iter()
@@ -229,9 +217,6 @@ impl Engine {
         if !self.initialized {
             return Err(self.reject("控制后台尚未完成初始化"));
         }
-        if self.phase == Phase::Protect || self.protection_latch {
-            return Err(self.reject("高温保护中，禁止启用温度曲线"));
-        }
         if self.phase == Phase::Fault {
             return Err(self.reject("故障回退中，禁止启用温度曲线，请先重试恢复固件自动"));
         }
@@ -245,16 +230,10 @@ impl Engine {
         if self.phase == Phase::Fault {
             return Err(self.reject("读取遥测后已进入故障回退，禁止启用温度曲线"));
         }
+        self.update_latch_from_readings();
         let Some(max) = self.max_temp() else {
             return Err(self.reject("没有可用的温度读数，禁止启用温度曲线"));
         };
-        if max >= PROTECT_ENTER_C {
-            self.enter_protection(at, self.owner == Owner::Software);
-            return Err(self.reject(format!(
-                "最高温度 {max:.0}°C 已达 {}°C，进入高温保护，禁止启用温度曲线",
-                PROTECT_ENTER_C as u8
-            )));
-        }
         let floor = self.floor.percent();
         let requested = evaluate_curve(&points, max);
         let target = clamp_to_floor(requested, floor);
@@ -266,7 +245,6 @@ impl Engine {
                 self.phase = Phase::Curve;
                 self.owner = Owner::Software;
                 self.targets = desired;
-                self.protection_latch = false;
                 self.last_error.clear();
                 self.notice = if old.is_empty() {
                     format!(
@@ -322,10 +300,11 @@ impl Engine {
         if self.owner != Owner::Software {
             return Ok(self.snapshot());
         }
-        let was_protect = self.phase == Phase::Protect;
+        let was_latched = self.protection_latch;
         match self.restore_auto_and_confirm(at) {
             Ok(()) => {
-                self.protection_latch = was_protect;
+                // 高温锁存只在 ≤80°C 解除，手动→自动不能提前清除提示。
+                self.protection_latch = was_latched;
                 self.update_latch_from_readings();
                 self.owner = Owner::Firmware;
                 self.targets.clear();
@@ -527,7 +506,6 @@ impl Engine {
             Ok(()) => {
                 self.owner = Owner::Firmware;
                 self.targets.clear();
-                self.protection_latch = false;
                 self.update_latch_from_readings();
                 self.last_error.clear();
                 if self.protection_latch {
@@ -587,30 +565,6 @@ impl Engine {
                 self.telemetry_ok = false;
                 self.last_error = format!(
                     "{reason}；两路 100% 回退也未确认（{err}）。请立即检查散热并重试恢复。"
-                );
-            }
-        }
-    }
-
-    pub(super) fn fallback_after_release_failure(&mut self, at: Instant, auto_err: &str) {
-        let targets = vec![100u8; self.fan_count];
-        match self.write_all_and_verify(&targets, at) {
-            Ok(()) => {
-                self.phase = Phase::Fault;
-                self.owner = Owner::Software;
-                self.targets = targets;
-                self.update_latch_from_readings();
-                self.last_error = format!(
-                    "高温保护解除时恢复固件自动失败（{auto_err}），已先将两路设为 100% 并读回确认。控制权未确认，请重试恢复固件自动。"
-                );
-            }
-            Err(err) => {
-                self.phase = Phase::Fault;
-                self.owner = Owner::Unknown;
-                self.targets.clear();
-                self.telemetry_ok = false;
-                self.last_error = format!(
-                    "高温保护解除时恢复固件自动失败（{auto_err}），两路 100% 回退也未确认（{err}）。请立即检查散热。"
                 );
             }
         }

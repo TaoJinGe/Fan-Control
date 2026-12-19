@@ -3,47 +3,47 @@
 FLOW_ID：UI_DASH_001
 功能名称：仪表盘与实时趋势显示
 入口：主窗口默认“监控”页；托盘显示/切回监控
-触发点：`App::update`（可见时 200ms 请求重绘）→ `dashboard::show`/`charts::show`
+触发点：`App::update`（可见时 200ms 请求重绘）→ `dashboard::show`；`settings.show_trends` 为真时才调用 `charts::show`
 客户端文件：`src/app/dashboard.rs`、`src/app/charts.rs`、`src/app/mod.rs`、`src/worker.rs`
-客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`charts::show`
+客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`slider_spec`、`charts::show`、`reconcile_manual_targets`、`Command::SetTargets/Takeover/ReturnAuto`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：只读 `RuntimeSnapshot`（safety/channels/history/memory/gpu）；滑块预览写内存 `App.manual_targets`
-状态变化：显示温度/占空比/RPM/保护/曲线/模式状态；追加 120 秒历史（worker）；无直接硬件写（按钮通过 Command）
+数据影响：只读 `RuntimeSnapshot`（safety/channels/history/memory/gpu）；滑块预览写内存 `App.manual_targets`（非 Manual 阶段重置为当前实际占空比并按 floor 钳制）；关闭趋势时 worker 不追加 history 并释放容量
+状态变化：显示温度/占空比/RPM/高温提示/曲线/模式状态；趋势开启时追加 120 秒历史，关闭时不绘制趋势卡片、不读取/克隆历史；手动目标仅在 Manual 可调，Protect 等固件态也可点击手动接管；无直接硬件写（按钮通过 Command）
 关联功能：HW_TELEMETRY_003、UI_CURVE_002、SAFE_TAKEOVER_002、SAFE_ADJUST_003
 风险等级：中（展示真实性与控制入口）
-验证方式：真机 GUI 亮/暗主题截图（87–90°C、5234/5515 RPM、双卡）；滚动图：120 秒温度/RPM 曲线；单元测试不涉及 UI 像素
-状态：已实现，已真机截图验证
+验证方式：旧版真机 GUI 亮/暗截图（87–90°C、双卡、趋势）；App 单测 `manual_baseline_follows_actual_duty_after_returning_to_auto`、`manual_drag_value_is_kept_while_manual`、`slider_range_never_collapses_at_100_floor`；worker 单测 `trends_disabled_skips_history...`、`disabling_trends_releases_buffered_history_immediately`；**新版界面未重新真机截图/点击**（旧进程占单实例）
+状态：已实现，逻辑/范围单测通过；视觉/真机未复测（旧截图非本次更新后）
 
 FLOW_ID：UI_CURVE_002
 功能名称：曲线编辑与保存/启用
-入口：顶部“温度曲线”页；仪表盘“温度曲线”模式按钮
+入口：顶部导航“温度曲线”页（控制条不再放同名模式按钮）
 触发点：`curve_view::show`、DragValue 改变、添加/删除/恢复默认、仅保存/启用并应用
 客户端文件：`src/app/curve_view.rs`、`src/app/mod.rs`、`src/settings.rs`
 客户端函数或事件：`curve_view::show`、`normalize_curve`、`App::save_settings`、`Command::{SetCurve, EnableCurve}`
 API/服务端入口：不适用
 服务端核心文件：不适用
 数据影响：`settings.curve` 写入 settings.json；曲线点内存编辑；EnableCurve 通过 worker 写入风扇（受安全约束）
-状态变化：编辑即时在内存/预览更新；保存持久化；启用/更新改变 phase→Curve（引擎决定）或返回错误
+状态变化：编辑即时在内存/预览更新；保存持久化；启用/更新改变 phase→Curve（高温提示期间仍可启用，按档位下限钳制）；故障/只读返回错误
 关联功能：SAFE_CURVE_004、UI_SETTINGS_003、HW_WRITE_004
 风险等级：中（曲线编辑数据影响控制目标）
-验证方式：亮色主题截图 `docs/images/curve-light.png`（6 节点、预览、当前 90°C→100%、按钮状态正确）；未在真机（保护中）点击启用；曲线单测覆盖验证/求值/归一化
-状态：已实现，已界面截图验证；真机未启用曲线
+验证方式：旧版亮色主题截图 `docs/images/curve-light.png`（6 节点、预览、当前 90°C→100%、按钮状态正确）；状态机 `curve_enable_is_allowed_during_protection_with_floor` 验证高温可启用且仅按 80% 下限；曲线单测覆盖验证/求值/归一化；**新版界面与真机启用未复测**
+状态：已实现，已单测验证；新版真机未启用曲线
 
 FLOW_ID：UI_SETTINGS_003
-功能名称：设置读取/保存与界面（启动行为、语言、主题、更新、硬件信息）
+功能名称：设置读取/保存与界面（启动行为、语言、主题、实时趋势、更新、硬件信息）
 入口：顶部“设置”页；`App::new` 启动加载
-触发点：`settings_page::show`、`App::{set_auto_start,set_silent_start,set_language,save_settings}`
+触发点：`settings_page::show`、`App::{set_auto_start,set_silent_start,set_language,set_show_trends,save_settings}`
 客户端文件：`src/app/settings_page.rs`、`src/settings.rs`、`src/app/mod.rs`
 客户端函数或事件：`SettingsStore::{load,save}`、`Settings::sanitize`、`effective_language`、`set_autostart`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：`%APPDATA%\Fan-Control\settings.json`（schema v2，language/auto_start/silent_start/theme/curve）；HKCU Run 值；注册表安装器语言读取
-状态变化：开关/选择即时修改内存→保存成功才生效（失败回滚）；损坏设置回退默认且不覆盖；旧 schema 升级
+数据影响：`%APPDATA%\Fan-Control\settings.json`（schema v2，language/auto_start/silent_start/theme/show_trends/curve；show_trends 默认 true，旧文件缺失也按 true）；HKCU Run 值；注册表安装器语言读取
+状态变化：开关/选择即时修改内存→保存成功才生效（失败回滚）；实时趋势开关保存成功后发送 `Command::SetTrendsEnabled` 并更新 worker 历史采样；损坏设置回退默认且不覆盖；旧 schema 升级
 关联功能：SYS_AUTOSTART_010、UI_THEME_012、UI_CURVE_002、UPD_CHECK_001
 风险等级：中（持久化与注册表）
-验证方式：settings 8 个单测；真机真实点击开启/关闭开机自启动并核对 HKCU Run 与 settings；静默启动开关持久化；语言切 English 后持久化 `language=en-US` 并回切；亮/暗设置截图
-状态：已实现，已真机验证（核心设置）
+验证方式：settings 单测覆盖往返/旧文件兼容（含 `trend_visibility_round_trips_and_defaults_to_on`）；旧版真机验证自启动/静默/语言/亮暗设置；**新增实时趋势开关的新版设置界面未真机点击/截图**；worker 逻辑由 2 个单测覆盖
+状态：已实现，旧核心设置真机验证；本次新增开关逻辑单测通过、界面未复测
 
 FLOW_ID：UI_TRAY_004
 功能名称：系统托盘、隐藏到托盘与静默启动

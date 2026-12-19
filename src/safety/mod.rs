@@ -27,7 +27,6 @@ pub const FLOOR_MID_LEAVE_C: f32 = 62.0;
 pub const FLOOR_LOW_PERCENT: u8 = 40;
 pub const FLOOR_MID_PERCENT: u8 = 60;
 pub const FLOOR_HIGH_PERCENT: u8 = 80;
-pub const FLOOR_PROTECT_PERCENT: u8 = 100;
 
 pub const READ_FAILURE_LIMIT: u32 = 3;
 pub const RESUME_GAP_FACTOR: u32 = 4;

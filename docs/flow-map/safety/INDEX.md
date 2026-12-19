@@ -25,12 +25,12 @@ FLOW_ID：SAFE_TAKEOVER_002
 客户端函数或事件：`takeover`、`read_fresh_for_action`、`write_all_and_verify`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：按 floor 钳制每通道百分比并写 raw；更新 targets/phase/owner/notice
-状态变化：Auto/Curve（可写、无锁存）→ Manual；若新鲜读数 ≥85°C → 进入 Protect 并拒绝；失败→按写入错误/不一致回退
+数据影响：按当前温度档位 floor（≥75°C 为 80%）钳制每通道百分比并写 raw；更新 targets/phase/owner/notice；保留高温提示锁存
+状态变化：Auto/Curve/Protect（可写、非 Fault）→ Manual；Protect 固件自动高温提示下允许接管；新鲜读数 ≥85°C 只更新提示锁存，不转 Protect、不强制 100%；失败→按写入错误/不一致回退
 关联功能：HW_WRITE_004、SAFE_ADJUST_003、SAFE_PROTECT_005、SAFE_FALLBACK_006
 风险等级：高（首次写入，须读回验证）
-验证方式：单测 `takeover_clamps_to_floor_and_adjusts_channels_independently`、`takeover_is_rejected_when_temperature_already_at_protect_threshold`、`manual_write_error...`；真机受 ≥85°C 保护禁止手动接管，未执行 GUI 点击真机写入
-状态：已实现，已单测验证；真机受保护未能手动接管
+验证方式：单测 `takeover_clamps_to_floor_and_adjusts_channels_independently`、`takeover_is_allowed_when_fresh_reading_reaches_high_temp_threshold`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`manual_write_error...`；App 单测 `manual_baseline_follows_actual_duty_after_returning_to_auto` 验证手动默认从当前实际占空比起步；本次未真机点击降速
+状态：已实现，已单测验证；2026-12-18 起高温提示不再阻止接管；真机手动降速未执行
 
 FLOW_ID：SAFE_ADJUST_003
 功能名称：手动调速与安全下限提升
@@ -44,52 +44,52 @@ API/服务端入口：不适用
 状态变化：Manual 保持；目标不变时核对读回；读回偏离→外部接管回退；连续 3 次读失败→回退；≥85°C→保护
 关联功能：HW_WRITE_004、SAFE_PROTECT_005、SAFE_FALLBACK_006
 风险等级：高
-验证方式：单测 `manual_floor_rise_raises_only_channels_below_floor`、`set_targets_requires_manual_mode...`、`external_takeover_restores_auto_once_without_fighting`、`manual_high_temp...`；真机未降速实测
+验证方式：单测 `manual_floor_rise_raises_only_channels_below_floor`、`set_targets_requires_manual_mode...`、`external_takeover_restores_auto_once_without_fighting`、`manual_high_temp_keeps_control_with_advisory_latch_until_80`；真机未降速实测
 状态：已实现，已单测验证；真机未执行降速
 
 FLOW_ID：SAFE_CURVE_004
 功能名称：温度曲线求值与启用/更新曲线控制
-入口：温度曲线页“启用/更新并应用曲线”或仪表盘“温度曲线”按钮 → `Command::EnableCurve(Vec<CurvePoint>)`；保存→`SetCurve`
+入口：顶部导航“温度曲线”页的“启用/更新并应用曲线” → `Command::EnableCurve(Vec<CurvePoint>)`；保存→`SetCurve`
 触发点：`Engine::enable_curve`、`set_curve_points`、`refresh_software`（Curve）
 客户端文件：`src/safety/actions.rs`、`src/safety/engine.rs`、`src/safety/curve.rs`、`src/app/curve_view.rs`、`src/settings.rs`
 客户端函数或事件：`enable_curve`、`validate_curve`、`normalize_curve`、`evaluate_curve`、`set_curve_points`
 API/服务端入口：不适用
 服务端核心文件：不适用
 数据影响：curve_points 保存到 settings.json（`curve`）；Curve 模式每 tick 按 max temp 求值，目标变化才写；写读回校验
-状态变化：Auto/Manual/Curve（可写无锁存）→ Curve；≥85°C→Protect 拒绝；保护/故障/只读拒绝；失效回退
+状态变化：Auto/Manual/Curve/Protect（可写非 Fault）→ Curve；≥85°C 仅更新提示锁存，不拒绝启用/更新；安全下限、读回校验与故障/只读约束保留；失效回退
 关联功能：UI_CURVE_002、UI_SETTINGS_003、HW_WRITE_004、SAFE_PROTECT_005、SAFE_FALLBACK_006
 风险等级：高（自动写入转速）
-验证方式：4 个 curve 单测（默认、插值/边界/舍入、非法拒绝、归一化）；状态机 `curve_mode_applies_curve...`、`curve_output_is_clamped...`、`curve_enable_is_rejected...`、`curve_update_while_active...`、`invalid_curve_is_rejected...`、`curve_external_takeover...`、`three_read_failures_in_curve_mode...`；真机 ≥85°C 未启用曲线（按钮禁用/保护），未真机写入曲线目标
+验证方式：4 个 curve 单测（默认、插值/边界/舍入、非法拒绝、归一化）；状态机 `curve_mode_recomputes_and_high_temp_keeps_curve_with_latch`、`curve_output_is_clamped_to_safety_floor`、`curve_enable_is_allowed_during_protection_with_floor`、`curve_update_while_active_reapplies_points`、`invalid_curve_is_rejected_without_touching_hardware`、`curve_external_takeover_falls_back_without_rewriting`、`three_read_failures_in_curve_mode_fall_back_to_auto`；本次未真机启用曲线
 状态：已实现，已单测验证；真机未启用曲线控制
 
 FLOW_ID：SAFE_PROTECT_005
-功能名称：≥85°C 高温保护锁存、满转与 ≤80°C 解除
+功能名称：≥85°C 高温保护提示（仅提示、≤80°C 解除）
 入口：周期 `refresh_*`、动作前新鲜读取、`enter_protection`
 触发点：`Engine::update_latch_from_readings`、`enter_protection`、`refresh_protect`
 客户端文件：`src/safety/engine.rs`、`src/app/dashboard.rs`
-客户端函数或事件：`update_latch_from_readings`、`enter_protection`、`refresh_protect`
+客户端函数或事件：`update_latch_from_readings`、`enter_protection`、`refresh_protect`；UI `warning_banner`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：保护锁存保护 floor=100；软件控制来源写两路 100% 并读回；固件来源不写；≤80°C 解锁存（软件来源先 0x69+读回）
-状态变化：Auto→Protect（仅锁存）；Manual/Curve→Protect(Software, 100%) 或 Protect(Firmware)/Fault；解除→Auto/Protect
+数据影响：只更新 `protection_latched`/`notice`，不改软件目标、不强制写 100%；安全下限按温度档位（≥75°C 80%）；固件自动 `enter_protection` 只置提示并清 targets；≤80°C 清除锁存；`full_blast_confirmed` 仅作实际读数观测
+状态变化：Auto/固件高温→Protect（仅提示，不写）；Manual/Curve 高温→保持原 phase/owner/targets，仅 latch=true 与提示；≤80°C→清除 latch（Manual/Curve 保持，Protect→Auto）
 关联功能：HW_WRITE_004、HW_AUTO_RESTORE_005、SAFE_FALLBACK_006、SAFE_SHUTDOWN_008
 风险等级：高（过热风险）
-验证方式：单测 `manual_high_temp_full_blasts_then_releases_to_auto`、`high_temp_latch_releases_only_at_80...`、`curve_mode...enters_protection`、`takeover_is_rejected...`、`return_auto_from_software_protection...`；真机温度 87–90°C 启动进入 Protect，界面显示“高温保护/两路已满转…”（实际 EC 占空比 90% 时如实显示“尚未确认全部满转”）；未做真实高温触发写入转移（初始即高温）
-状态：已实现，已真机显示；状态转换由单测覆盖
+验证方式：单测 `initialize_restores_auto_then_protects_at_high_temp`、`high_temp_latch_releases_only_at_80_and_never_writes_in_auto`、`manual_high_temp_keeps_control_with_advisory_latch_until_80`、`curve_mode_recomputes_and_high_temp_keeps_curve_with_latch`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`return_auto_from_manual_high_temp_keeps_latch_until_released`；旧版 v0.1.0 在 87–90°C 真机进入 Protect 仅监测不写；**新版高温提示与手动/曲线允许逻辑未在真机运行**
+状态：已实现；旧版自动态提示真机可见，本次新语义仅单测验证（未真机点击/降速）
 
 FLOW_ID：SAFE_FALLBACK_006
 功能名称：异常回退——外部接管、写入失败、连续 3 次读取失败、Fault 锁定
-入口：`refresh_software`/`refresh_protect`/`read_fresh_for_action`
-触发点：`auto_fallback`、`handle_software_read_failure`、`fallback_after_init_failure`、`fallback_after_release_failure`
+入口：`refresh_software`/`read_fresh_for_action`
+触发点：`auto_fallback`、`handle_software_read_failure`、`fallback_after_init_failure`
 客户端文件：`src/safety/actions.rs`、`src/safety/engine.rs`
-客户端函数或事件：`auto_fallback`、`handle_software_read_failure`、`refresh_fault`、`fallback_after_*`
+客户端函数或事件：`auto_fallback`、`handle_software_read_failure`、`refresh_fault`、`fallback_after_init_failure`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：尝试 0x69+读回；仅读写故障且允许时尝试一次两路 100%；进入 Fault 后停止写；更新 last_error/notice
+数据影响：尝试 0x69+读回；仅读写故障且允许时尝试一次两路 100%；进入 Fault 后停止写；保留/更新高温锁存与 last_error/notice
 状态变化：Manual/Curve→（Mismatch）恢复自动一次（不抢写 100%）；Other→尝试 100%/Fault；3 次读失败→恢复自动或 100%/Fault；Fault 只读
 关联功能：SAFE_PROTECT_005、SAFE_RETURN_007、HW_AUTO_RESTORE_005、HW_WRITE_004
 风险等级：高
-验证方式：单测：外部接管不抢写、手动写入错误回退、写读回 Mismatch 回 Auto、3 次读失败回 Auto、回退失败 100%+Fault、持续读失败 Fault Unknown 后停止写、曲线外部接管/读失败、保护解除回退失败；真机未复现故障路径
+验证方式：单测：外部接管不抢写、手动写入错误回退、写读回 Mismatch 回 Auto、3 次读失败回 Auto、回退失败 100%+Fault、持续读失败 Fault Unknown 后停止写、曲线外部接管/读失败、退出恢复失败确认；真机未复现故障路径
 状态：已实现，已单测验证；真机异常未复现
 
 FLOW_ID：SAFE_RETURN_007
@@ -100,11 +100,11 @@ FLOW_ID：SAFE_RETURN_007
 客户端函数或事件：`return_auto`、`recover`
 API/服务端入口：不适用
 服务端核心文件：不适用
-数据影响：0x69+读回确认；成功清 targets、owner=Firmware；失败尝试 100% 并进入 Fault/保持 Fault
-状态变化：Manual/Curve/Protect(software)→Auto 或 Protect(Firmware)；Fault→Auto/Protect；Auto/Protect(Firmware) 幂等
+数据影响：0x69+读回确认；成功清 targets、owner=Firmware，保留锁存并按新读数更新；失败尝试 100% 并进入 Fault/保持 Fault
+状态变化：Manual/Curve→Auto 或 Protect(Firmware)（保留提示）；Fault→Auto/Protect；Auto/Protect(Firmware) 幂等
 关联功能：HW_AUTO_RESTORE_005、SAFE_FALLBACK_006、SAFE_SHUTDOWN_008
 风险等级：高
-验证方式：单测 `return_auto_from_software_protection_keeps_latch_until_released`、`recover_from_fault_restores_auto_and_confirms`、`recover_keeps_protection_latch_while_temperature_is_high`、`set_targets_requires_manual_mode_and_return_auto_releases`；真机在 Auto 下未点返回（已是 Auto）；未真机测 Fault 重试
+验证方式：单测 `return_auto_from_manual_high_temp_keeps_latch_until_released`、`takeover_from_firmware_protection_is_allowed_and_can_lower`、`recover_from_fault_restores_auto_and_confirms`、`recover_keeps_protection_latch_while_temperature_is_high`、`set_targets_requires_manual_mode_and_return_auto_releases`；真机在 Auto 下未点返回（已是 Auto）；未真机测 Fault 重试
 状态：已实现，已单测验证
 
 FLOW_ID：SAFE_SHUTDOWN_008

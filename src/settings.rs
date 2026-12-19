@@ -102,6 +102,8 @@ pub struct Settings {
     pub silent_start: bool,
     /// 界面明暗主题，默认亮色（白天主题）。
     pub theme: ThemeMode,
+    /// 是否显示实时趋势并采集 120 秒趋势历史；默认开启，关闭后完全跳过趋势绘制与采样。
+    pub show_trends: bool,
     pub curve: Vec<CurvePoint>,
 }
 
@@ -113,6 +115,7 @@ impl Default for Settings {
             auto_start: false,
             silent_start: false,
             theme: ThemeMode::Light,
+            show_trends: true,
             curve: default_curve(),
         }
     }
@@ -324,11 +327,16 @@ mod tests {
         let defaults = Settings::default();
         let mut value = serde_json::to_value(&defaults).unwrap();
         value.as_object_mut().unwrap().remove("theme");
+        value.as_object_mut().unwrap().remove("show_trends");
         value["schema_version"] = serde_json::Value::from(1);
         fs::write(store.path(), serde_json::to_vec(&value).unwrap()).unwrap();
         let (loaded, warning) = store.load();
         assert!(warning.is_none(), "{warning:?}");
         assert_eq!(loaded.theme, ThemeMode::Light);
+        assert!(
+            loaded.show_trends,
+            "旧设置缺少 show_trends 时默认开启实时趋势"
+        );
         assert_eq!(loaded.schema_version, SCHEMA_VERSION);
         assert_eq!(ThemeMode::from_code("dark"), Some(ThemeMode::Dark));
         assert_eq!(ThemeMode::from_code("LIGHT"), Some(ThemeMode::Light));
@@ -341,6 +349,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.auto_start = true;
         settings.silent_start = true;
+        settings.show_trends = false;
         settings.language = Some(Language::EnUs);
         settings.curve = vec![
             CurvePoint {
@@ -358,8 +367,31 @@ mod tests {
         assert!(warning.is_none());
         assert!(loaded.auto_start);
         assert!(loaded.silent_start);
+        assert!(!loaded.show_trends);
         assert_eq!(loaded.language, Some(Language::EnUs));
         assert_eq!(loaded.curve.len(), 2);
+    }
+
+    #[test]
+    fn trend_visibility_round_trips_and_defaults_to_on() {
+        assert!(Settings::default().show_trends);
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("settings.json"));
+        let mut settings = Settings::default();
+        settings.show_trends = false;
+        store.save(&settings).unwrap();
+        let (loaded, warning) = store.load();
+        assert!(warning.is_none());
+        assert!(!loaded.show_trends);
+
+        let old_json = r#"{"schema_version":2,"language":null,"auto_start":false,"silent_start":false,"theme":"light","curve":[{"temperature_c":40.0,"percent":40.0},{"temperature_c":85.0,"percent":100.0}]}"#;
+        fs::write(store.path(), old_json).unwrap();
+        let (loaded, warning) = store.load();
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(
+            loaded.show_trends,
+            "缺少 show_trends 的旧设置必须默认显示实时趋势"
+        );
     }
 
     #[test]

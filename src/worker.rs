@@ -22,6 +22,25 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const HIDDEN_POLL_INTERVAL: Duration = Duration::from_secs(3);
 pub const HISTORY_CAPACITY: usize = 120;
 
+fn push_history_sample(history: &mut Vec<Sample>, enabled: bool, sample: Sample) {
+    if !enabled {
+        return;
+    }
+    history.push(sample);
+    if history.len() > HISTORY_CAPACITY {
+        let excess = history.len() - HISTORY_CAPACITY;
+        history.drain(0..excess);
+    }
+}
+
+fn apply_trends_enabled(history: &mut Vec<Sample>, current: &mut bool, enabled: bool) {
+    *current = enabled;
+    if !enabled {
+        // 释放历史样本容量；关闭期间 tick 不再追加，快照也不携带趋势数据。
+        *history = Vec::new();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Sample {
     /// 自 worker 启动起的秒数，用于趋势图横轴。
@@ -73,6 +92,8 @@ pub enum Command {
     SetTargets(Vec<u8>),
     EnableCurve(Vec<CurvePoint>),
     SetCurve(Vec<CurvePoint>),
+    /// 开启/关闭实时趋势历史采样；关闭时立即释放已保存的趋势样本。
+    SetTrendsEnabled(bool),
     ReturnAuto,
     Recover,
     /// 立即执行一次轮询（窗口从托盘显示时调用，避免等待慢速后台间隔）。
@@ -89,7 +110,7 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     /// 启动唯一控制线程。启动时立即执行一次安全初始化（恢复固件自动）。
-    pub fn spawn(curve: Vec<CurvePoint>) -> Self {
+    pub fn spawn(curve: Vec<CurvePoint>, trends_enabled: bool) -> Self {
         let started_at = Instant::now();
         let identity = identity::read_system_identity();
         let initial = RuntimeSnapshot {
@@ -114,7 +135,15 @@ impl WorkerHandle {
         let visible_for_thread = Arc::clone(&visible);
         let join = std::thread::Builder::new()
             .name("fan-control-worker".to_string())
-            .spawn(move || run_worker(rx, shared_for_thread, visible_for_thread, curve))
+            .spawn(move || {
+                run_worker(
+                    rx,
+                    shared_for_thread,
+                    visible_for_thread,
+                    curve,
+                    trends_enabled,
+                )
+            })
             .expect("无法启动控制线程");
         Self {
             shared,
@@ -249,6 +278,7 @@ struct WorkerLoop {
     adapter_available: bool,
     unavailable_reason: Option<String>,
     visible: Arc<AtomicBool>,
+    trends_enabled: bool,
 }
 
 impl WorkerLoop {
@@ -310,16 +340,16 @@ impl WorkerLoop {
             safety.telemetry_ok
         };
         if fresh && (cpu.is_some() || gpu.is_some() || !rpms.is_empty()) {
-            self.history.push(Sample {
-                t: now.saturating_duration_since(self.started_at).as_secs_f64(),
-                cpu_temp_c: cpu,
-                gpu_temp_c: gpu,
-                rpms,
-            });
-            if self.history.len() > HISTORY_CAPACITY {
-                let excess = self.history.len() - HISTORY_CAPACITY;
-                self.history.drain(0..excess);
-            }
+            push_history_sample(
+                &mut self.history,
+                self.trends_enabled,
+                Sample {
+                    t: now.saturating_duration_since(self.started_at).as_secs_f64(),
+                    cpu_temp_c: cpu,
+                    gpu_temp_c: gpu,
+                    rpms,
+                },
+            );
         }
     }
 
@@ -351,6 +381,9 @@ impl WorkerLoop {
                     .set_curve_points(points)
                     .map(|()| self.engine.snapshot());
                 self.apply_action(result);
+            }
+            Command::SetTrendsEnabled(enabled) => {
+                apply_trends_enabled(&mut self.history, &mut self.trends_enabled, enabled);
             }
             Command::ReturnAuto => {
                 let result = self.engine.return_auto(now);
@@ -388,6 +421,7 @@ fn run_worker(
     shared: Arc<Mutex<RuntimeSnapshot>>,
     visible: Arc<AtomicBool>,
     curve: Vec<CurvePoint>,
+    trends_enabled: bool,
 ) {
     let started_at = Instant::now();
     let outcome = open_clevo_backend();
@@ -432,6 +466,7 @@ fn run_worker(
         adapter_available,
         unavailable_reason,
         visible,
+        trends_enabled,
     };
     worker.gpu_name = worker.nvml.as_ref().map(|n| n.name().to_string());
     let _ = worker.engine.set_curve_points(curve);
@@ -522,5 +557,46 @@ fn worker_loop(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(t: f64) -> Sample {
+        Sample {
+            t,
+            cpu_temp_c: Some(50.0),
+            gpu_temp_c: Some(55.0),
+            rpms: vec![3000],
+        }
+    }
+
+    #[test]
+    fn trends_disabled_skips_history_and_enabling_keeps_capacity_in_bounds() {
+        let mut history = Vec::new();
+        let mut enabled = false;
+        push_history_sample(&mut history, enabled, sample(1.0));
+        assert!(history.is_empty(), "关闭实时趋势后不得再追加历史样本");
+
+        apply_trends_enabled(&mut history, &mut enabled, true);
+        assert!(enabled);
+        for i in 0..(HISTORY_CAPACITY + 3) {
+            push_history_sample(&mut history, enabled, sample(i as f64));
+        }
+        assert_eq!(history.len(), HISTORY_CAPACITY);
+        assert_eq!(history.first().unwrap().t, 3.0);
+        assert_eq!(history.last().unwrap().t, (HISTORY_CAPACITY + 2) as f64);
+    }
+
+    #[test]
+    fn disabling_trends_releases_buffered_history_immediately() {
+        let mut history = vec![sample(1.0), sample(2.0)];
+        let mut enabled = true;
+        apply_trends_enabled(&mut history, &mut enabled, false);
+        assert!(!enabled);
+        assert!(history.is_empty());
+        assert_eq!(history.capacity(), 0, "Vec::new 释放已保存的趋势样本容量");
     }
 }

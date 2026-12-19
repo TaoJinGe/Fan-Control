@@ -4,7 +4,7 @@
 
 ## 入口与根配置
 
-- `Cargo.toml` — Rust 包清单（版本 0.1.0、依赖、release profile、bin `Fan-Control`）；影响构建、版本与性能配置。
+- `Cargo.toml` — Rust 包清单（版本 0.2.0、依赖、release profile、bin `Fan-Control`）；影响构建、版本与性能配置。
 - `build.rs` — 构建脚本：用 winresource 把 ICO 与版本资源嵌入 Windows EXE；影响 EXE 图标/文件属性。
 - `.gitignore` — 忽略 target/dist/.tmp 与本地环境文件。
 - `README.md` — 对外项目说明、截图、构建/运行/安全边界（文档，非源码）。

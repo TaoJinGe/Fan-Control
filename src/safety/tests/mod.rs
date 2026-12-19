@@ -2,6 +2,7 @@
 //!
 //! 这些替身仅用于单元测试，绝不编译进生产构建；生产路径只注入真实适配器。
 
+mod high_temp;
 mod recovery;
 mod state_machine;
 

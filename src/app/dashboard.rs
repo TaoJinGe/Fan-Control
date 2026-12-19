@@ -5,9 +5,21 @@ use eframe::egui::{
 };
 
 use super::i18n::t;
-use super::{channel_label, theme, App, View};
+use super::{channel_label, theme, App};
 use crate::safety::{Owner, Phase};
 use crate::worker::{Command, RuntimeSnapshot};
+
+/// 返回 (滑动范围, 是否可编辑)。egui 的 `Slider` 在 min==max（如 100..=100）时
+/// 会把值映射到轨道中点；因此安全下限为 100% 时使用完整范围并禁用滑动，保证
+/// 100% 手柄仍绘在最右端。
+pub(super) fn slider_spec(floor: u8, manual_enabled: bool) -> (std::ops::RangeInclusive<u8>, bool) {
+    let floor = floor.clamp(1, 100);
+    if floor >= 100 {
+        (0..=100, false)
+    } else {
+        (floor..=100, manual_enabled)
+    }
+}
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     let lang = app.language;
@@ -25,8 +37,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     } else {
         fan_cards(app, ui, snap);
     }
-    ui.add_space(14.0);
-    super::charts::show(app, ui, snap);
+    // 关闭实时趋势后整个区域都不创建：既不绘制图表，也不读取/克隆历史样本。
+    // worker 同时停止追加样本并释放历史容量（见 Command::SetTrendsEnabled）。
+    if app.settings.show_trends {
+        ui.add_space(14.0);
+        super::charts::show(app, ui, snap);
+    }
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {
@@ -194,7 +210,6 @@ fn control_bar(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     let lang = app.language;
     let safety = &snap.safety;
     let mut action: Option<Command> = None;
-    let mut open_curve_view = false;
 
     theme::inset_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -238,21 +253,18 @@ fn control_bar(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
                 action = Some(Command::Takeover(targets));
             }
 
-            let curve_selected = safety.phase == Phase::Curve;
-            let curve_enabled = curve_selected || safety.can_curve;
-            if mode_button(
-                ui,
-                t(lang, "温度曲线", "Fan curve"),
-                curve_selected,
-                curve_enabled,
-            )
-            .clicked()
-            {
-                if curve_selected {
-                    open_curve_view = true;
-                } else {
-                    action = Some(Command::EnableCurve(app.curve_points.clone()));
-                }
+            // 温度曲线统一由顶部导航进入；控制条不再放同名“激活/打开”二义按钮。
+            if safety.phase == Phase::Curve {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(t(
+                        lang,
+                        "当前：温度曲线（在顶部“温度曲线”页调整）",
+                        "Active: Fan curve (edit on the Fan curve page above)",
+                    ))
+                    .size(11.5)
+                    .color(theme::muted()),
+                );
             }
 
             if safety.can_recover {
@@ -309,14 +321,11 @@ fn control_bar(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot) {
     if let Some(command) = action {
         app.worker.send(command);
     }
-    if open_curve_view {
-        app.view = View::Curve;
-    }
 }
 
 fn warning_banner(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
     let safety = &snap.safety;
-    let (title, body, color) = if safety.phase == Phase::Fault {
+    let (title, body, color, fill) = if safety.phase == Phase::Fault {
         (
             t(
                 lang,
@@ -334,47 +343,34 @@ fn warning_banner(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &Run
                 safety.error.clone()
             },
             theme::danger(),
-        )
-    } else if safety.full_blast_confirmed {
-        (
-            t(lang, "高温保护：两路已满转，请先处理散热", "Thermal protection: all fans at 100%, cool the system first"),
-            t(lang, "最高通道温度达到 85°C 并已写入 100% 读回确认。温度降到 80°C 或以下后自动解除；请同时清灰、检查风道。", "Max channel temperature reached 85°C and both channels were written to 100% and read back. Protection releases at 80°C or below.").to_string(),
-            theme::warn(),
-        )
-    } else if safety.protection_latched {
-        (
-            t(lang, "高温保护已触发，尚未确认全部满转", "Thermal protection latched; full speed not fully confirmed"),
-            t(lang, "最高通道温度达到 85°C。请立即降低负载并检查实际读数；不要继续手动调速。", "Max channel temperature reached 85°C. Reduce load and check the actual readings; manual adjustment is blocked.").to_string(),
-            theme::danger(),
+            theme::danger_bg(),
         )
     } else {
+        // 高温保护只作提示：不阻止进入 Manual/Curve，也不强制把用户目标改成 100%。
         (
-            t(lang, "控制状态提示", "Control notice"),
-            safety.notice.clone(),
-            theme::muted(),
+            t(lang, "高温保护提示：最高通道温度达到 85°C", "High-temperature notice: a channel reached 85°C"),
+            t(
+                lang,
+                "温度降到 80°C 或以下后提示解除。请降低负载并检查散热。此提示不会阻止切换“手动控制”或“温度曲线”；调速仍受温度档位安全下限与读回校验约束。",
+                "This notice clears at 80°C or below. Reduce load and check cooling. It does not block Manual or Fan curve control; safety floors and read-back checks still apply.",
+            )
+            .to_string(),
+            theme::warn(),
+            theme::warn_bg(),
         )
     };
-    let mut frame = theme::inset_frame();
-    if safety.phase == Phase::Fault || safety.protection_latched {
-        frame = frame
-            .fill(
-                if safety.phase == Phase::Fault || safety.full_blast_confirmed {
-                    theme::danger_bg()
-                } else {
-                    theme::warn_bg()
-                },
-            )
-            .stroke(Stroke::new(1.0_f32, color));
-    }
-    frame.show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new(title).size(14.0).strong().color(color));
-        ui.add(
-            egui::Label::new(RichText::new(body).size(12.0).color(theme::text()))
-                .wrap()
-                .selectable(false),
-        );
-    });
+    theme::inset_frame()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, color))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(title).size(14.0).strong().color(color));
+            ui.add(
+                egui::Label::new(RichText::new(body).size(12.0).color(theme::text()))
+                    .wrap()
+                    .selectable(false),
+            );
+        });
 }
 
 fn read_only_card(ui: &mut egui::Ui, lang: crate::settings::Language, snap: &RuntimeSnapshot) {
@@ -458,6 +454,8 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
     let phase = safety.phase;
     let floor = safety.floor_percent.max(1);
     let manual_enabled = phase == Phase::Manual && safety.can_adjust;
+    // 防止 Slider 范围退化为 floor..=100 且 floor==100（单点范围会让手柄画在轨道中点）。
+    let (slider_range, slider_editable) = slider_spec(floor, manual_enabled);
 
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width((card_w - 36.0).max(120.0));
@@ -538,15 +536,15 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
         };
         value = value.clamp(floor, 100);
 
-        ui.add_enabled_ui(manual_enabled, |ui| {
+        ui.add_enabled_ui(slider_editable, |ui| {
             let response = ui.add(
-                egui::Slider::new(&mut value, floor..=100)
+                egui::Slider::new(&mut value, slider_range)
                     .integer()
                     .show_value(true)
                     .suffix("%")
                     .trailing_fill(true),
             );
-            if manual_enabled && response.changed() {
+            if slider_editable && response.changed() {
                 if let Some(target) = app.manual_targets.get_mut(index) {
                     *target = value;
                 }
@@ -558,6 +556,21 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
         });
 
         let hint = match phase {
+            Phase::Manual if safety.protection_latched => format!(
+                "{} {}% · {} · {}",
+                t(
+                    lang,
+                    "高温提示不阻止手动调速",
+                    "High-temp notice does not block manual adjustment"
+                ),
+                t(lang, "安全下限", "Safety floor"),
+                floor,
+                t(
+                    lang,
+                    "松开滑块后写入并读回校验",
+                    "release to write and verify"
+                )
+            ),
             Phase::Manual => format!(
                 "{} {}% · {}",
                 t(lang, "安全下限", "Safety floor"),
@@ -584,8 +597,8 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
             ),
             Phase::Protect => t(
                 lang,
-                "高温保护：手动调速已锁定，保持 100%",
-                "Thermal protection: manual control locked at 100%",
+                "高温提示：固件自动控制中；点击“手动控制”可接管调速",
+                "High-temp notice: firmware auto is active; click Manual to take control",
             )
             .to_string(),
             Phase::Fault => t(

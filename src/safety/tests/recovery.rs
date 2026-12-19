@@ -239,15 +239,17 @@ fn recover_keeps_protection_latch_while_temperature_is_high() {
 }
 
 #[test]
-fn return_auto_from_software_protection_keeps_latch_until_released() {
+fn return_auto_from_manual_high_temp_keeps_latch_until_released() {
     let (mut engine, state, t0) = eligible_engine([60.0, 60.0], 60, 60);
     engine
-        .takeover(&[60, 60], t0 + Duration::from_secs(1))
+        .takeover(&[80, 80], t0 + Duration::from_secs(1))
         .unwrap();
     set_temps(&state, [86.0, 60.0]);
     let snap = tick_at(&mut engine, t0, 2);
-    assert_eq!(snap.phase, Phase::Protect);
+    assert_eq!(snap.phase, Phase::Manual);
     assert_eq!(snap.owner, Owner::Software);
+    assert!(snap.protection_latched);
+    assert!(snap.can_adjust);
 
     let snap = engine.return_auto(t0 + Duration::from_secs(3)).unwrap();
     assert_eq!(snap.phase, Phase::Protect);
