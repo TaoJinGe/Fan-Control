@@ -111,10 +111,30 @@
 
 ## 8. 2026-12-19 后续：精准采样、转速自校准与异步读回修复（v0.3.0）
 
-- 状态：本地实现与验证完成后，用户明确要求“CI，然后提交github Release，随后我更新试试”；按兼容性用户可见新功能将 SemVer 从0.2.0递增到 **0.3.0**，提交/CI/标签/Release核验结果见第9节（发布后补充）。新增独立设计文档 `fan-speed-calibration.md`，任务记录 `docs/todo/008-精准采样与转速自校准.md`。
+- 状态：本地实现与验证完成后，用户明确要求“CI，然后提交github Release，随后我更新试试”；按兼容性用户可见新功能将 SemVer 从0.2.0递增到 **0.3.0**，提交/CI/标签/Release核验结果见第9节。新增独立设计文档 `fan-speed-calibration.md`，任务记录 `docs/todo/completed/008-精准采样与转速自校准.md`。
 - 实现：`src/fan_model.rs`（+tests文件）以实测100%稳态最高RPM为基线，4秒稳定窗口学习非100%档位锚点，支持预测依据 Measured/Interpolated/Extrapolated/Proportional、实测占比、原子保存 `%APPDATA%\Fan-Control\fan_model.json`、损坏回退、重置；worker可见刷新0.5s（隐藏自动3s/隐藏软件1s）、趋势仍1Hz120点；仪表盘圆弧改为实测占最高%、滑块框显示 `duty% → ≈预计 RPM`、预测行显示占最高%与依据；设置页显示校准状态/文件并可重置。
 - 异步读回修复：真机CPU写80% raw204约218ms后才在遥测可见；`0x69` 后约293ms占空比开始离开旧手动raw（经90%中间档）、约1.3s raw=100%、约2.7s RPM接近满转。`write_all_and_verify` 改为每通道只写一次+每40ms轮询≤1.5s确认；`restore_auto_and_confirm` 对曾<100%的软件目标轮询等待占空比离开旧raw（≤1.5s），全100%仍按命令接受+可读确认；协议仍无控制所有者不宣称排他。旧即时读回会把成功80%写入误判为Mismatch并回退，已在本地修复并用真机验证。
 - 检查（本地实际运行）：`cargo test --lib` **85 passed**（fan_model5、worker3、app4、safety/curve38含延迟读回2等）；`cargo fmt --check`、`cargo clippy --lib --bins --locked -- -D warnings` 无警告；`scripts/check.ps1` 与 `scripts/build.ps1` 全通过（图标一致性、敏感模式无命中、release/NSIS打包）。v0.3.0 本地 release 构建产物（官方附件由 Actions 独立构建）：`dist/Fan-Control.exe` 6,645,248字节 SHA-256 `6fe53580690d899f33aad072b150bca21dce41a8958e287951177cdc43a982c7`；`dist/Fan-Control-Setup-0.3.0.exe` 2,696,242字节 SHA-256 `5658bde812a20a6afcfa07ccd45dfada7691205915a5cb489b1b4e05e24aa68b`；`--version` 输出 `Fan-Control 0.3.0`。本地与官方Actions构建哈希不同但均有效，**以Release上的Actions资产与SHA256SUMS.txt为准**。
 - 新界面截图：`docs/images/dashboard-calibration-light.png`（v0.3.0 release构建，隔离数据目录，自动模式87/91°C、5246/5515RPM、实测占最高100.0%/99.9%、基线5245/5523RPM、来源EC1°C·0.5s、滑块与预测行、页脚v0.3.0）；旧截图保留为历史。旧HKCU Run在调试启动时被auto_start逻辑改写，已恢复为 `"D:\Program Files (x86)\Fan-Control\Fan-Control.exe"`；无测试进程残留。
 - **真机受控 CPU80%短测**（用户明确授权，临时 examples 程序已删除，隔离数据目录）：初始87/90°C、100%约5246/5515RPM；`set_targets([80,100])` 成功写CPU raw204、GPU保持100%；CPU RPM约0.5s内降到4330–4356并稳定，温度87–88°C，GPU90–91°C；4秒稳定后模型保存 CPU 80%→4344RPM（GPU基线更新5526）；预测80%→4344 Measured、85%→4570 Interpolated、90%→4795 Interpolated、95%→5021 Interpolated、100%→5246 Measured；实测占比4356→83.0%、4792→91.3%、5234→99.7%。`return_auto` 观测 raw204→230→255、RPM约4330→4792→满转，tick至两路100%；独立 `--probe` 复核CPU约5234RPM raw255=100%、GPU约5501RPM raw255=100%，随后无控制进程。更早定位异步行为时用 `--write-test` 显式写回100%+0x69并探针确认，未将失败回合误报为降速成功。
 - 未验证边界：**鼠标点击/拖动 UI 未由自动化执行**（CUA 窗口输入不能驱动 egui，且 `systemInput=false`；截图使用应用内调试截图）；设置页重置未点击；GPU风扇未降速；无长期压力、多温度/多机、老化后的误差统计，也没有厂商额定最高RPM真值可比；0.5s可见轮询下CPU/内存占用未做完整回归。
+
+## 9. v0.3.0 正式发布与更新检查（2026-12-19）
+
+- 授权与版本：用户 2026-12-19 指示“CI，然后提交github Release，随后我更新试试”；按兼容的用户可见新功能（0.5s刷新、转速自校准/预测）将版本从 `0.2.0` 递增为 **`0.3.0`**。提交 `5b692b19adf9435b5d25125de3a35154806da2ec` `feat: Fan-Control v0.3.0 精准采样与转速自校准` 推送 `origin/main`。
+- **CI**：run `50465954504`（push main，head `5b692b1`）success；图标一致性、fmt、Clippy -D warnings、85 tests、Node/NSIS构建打包与 artifact 上传全部成功。
+- **Release 发布闭环**：annotated tag `v0.3.0`（tag object `b3b4d6f169d520b24896239f4e2a35e546718a30` → commit `5b692b19adf9435b5d25125de3a35154806da2ec`）已推送；Release run `50466958257`（tag push）success，由 `gh release create` 创建正式 Release id `488925409`，`published_at=2026-12-19T08:52:48Z`，非 draft/非 prerelease：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.0>。
+
+### v0.3.0 官方 Actions 资产（下载复算）
+
+| 资产 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control-Setup-0.3.0.exe` | 2,696,255 | `43ad50fc8e53eaa6f42342a3079c5756d9abcaa0c9f084a5e08ea881faa5143b` |
+| `Fan-Control.exe` | 6,645,248 | `148614ea4080f3ddd49ad0e3bc1332f118f4bace8db6d67e936f8eec1bd1c1c5` |
+| `SHA256SUMS.txt` | 176 | `0a4e546d054417c4bf21a6f63ff5b9bf094f358d226703585839da5d83bf2722` |
+| `RELEASE_NOTES-v0.3.0.md`（发布后更新） | 7,639 | `866ee75e900dd066ab9c6300b87037d6d45d5f0af3e1d8faa3083b7ada858bc6` |
+
+- 从官方 Release 下载 `Fan-Control.exe` 与 `Fan-Control-Setup-0.3.0.exe` 后复算 SHA-256，均与 Release 的 `SHA256SUMS.txt` 及 API digest 一致；未数字签名。官方 v0.3.0 构建与本地检查构建独立，哈希不同但均有效（本地：exe6,645,248字节 SHA-256 `6fe53580690d899f33aad072b150bca21dce41a8958e287951177cdc43a982c7`、Setup2,696,242字节 `5658bde812a20a6afcfa07ccd45dfada7691205915a5cb489b1b4e05e24aa68b`）；以官方 Release 资产为准。
+- 发布后通过 API 将 Release body 更新为与 `docs/releases/v0.3.0/README.md` 一致的含官方大小/哈希版本，并替换 `RELEASE_NOTES-v0.3.0.md` 资产（初始 tag 构建 7,302 字节 `010fb967…c60` → 最终 7,639 字节 `866ee75e…8bc6`）；下载更新后的说明资产复算哈希与本地一致；标签未移动，安装包/绿色exe/SHA256SUMS未改。Release API `body` 与本地文件换行归一后逐字一致。
+- **真实更新检查（CLI，GitHub 线上）**：已安装的 `D:\Program Files (x86)\Fan-Control\Fan-Control.exe`（0.2.0）执行 `--update-check`（完整重定向，exit 0）返回：当前 `v0.2.0`、最新正式版本 `v0.3.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.0.exe`（2,696,255 字节）+ `SHA256SUMS.txt`，并显示官方更新说明。官方下载的 `Fan-Control.exe 0.3.0 --version` 输出 `Fan-Control 0.3.0`（exit 0）；其 `--update-check`（exit 0）返回当前 `v0.3.0`、最新正式 `v0.3.0`、状态“已是最新正式版本”。
+- **仍未由代理执行**：应用内 GUI 的“检测更新→点击安装更新→下载进度→点击安装→UAC→NSIS向导→升级”鼠标点击链路由用户按提示自行验证；设置页重置校准按钮、鼠标拖动预测界面、GPU降速/长期误差统计亦未自动化。完成本发布不改变第8节真机验证边界与未签名声明。

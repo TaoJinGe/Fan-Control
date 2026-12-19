@@ -1,6 +1,6 @@
 # 精准采样与风扇转速自校准（v0.3.0 已实现并发布）
 
-实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/008-精准采样与转速自校准.md`。经用户授权提交、推送并通过标签触发的 GitHub Actions 发布为 **v0.3.0（2026-12-19）**。
+实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。经用户授权提交、推送并通过标签触发的 GitHub Actions 发布为 **v0.3.0（2026-12-19）**。
 
 ## 1. 硬件能力与限制（诚实边界）
 
@@ -44,7 +44,7 @@
 - 占空比滑块的数值框改为 `{duty}% → ≈{预计 RPM} RPM`（`custom_formatter`；`custom_parser` 仍解析 `%` 前数字，不改变目标值/安全下限语义）。无校准时只显示 `{duty}%`。
 - 滑块下方一行：`目标/占空比 x% → 预计 RPM · 最高占比%（依据：实测稳态点/插值估算/外推估算/粗估）`；未校准时提示建立基线。拖动中本地 `manual_targets` 预览即时更新此预测；实际 RPM 可能几秒才接近。
 - 设置页“硬件与安全”显示校准状态与重置；安全边界说明保留。
-- 新截图：`docs/images/dashboard-calibration-light.png`（隔离数据目录的本地新调试构建，自动模式；显示 EC 1°C/0.5s、实测占比与基线、目标预测文字）。
+- 新截图：`docs/images/dashboard-calibration-light.png`（v0.3.0 release 构建，隔离数据目录，自动模式；显示 EC 1°C/0.5s、实测占比与基线、目标预测文字、页脚v0.3.0）。
 
 ## 4. 延迟读回与恢复自动（真机发现，安全修复）
 
@@ -70,4 +70,4 @@
 - `safety/tests/high_temp.rs` 新增 2 个单测：`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`；MockBackend 支持可配置延迟读回。
 - `worker` 单测：`visible_half_second_polling_keeps_trend_history_at_one_hz`；既有趋势开关/历史容量保持。
 - `app` 单测：`slider_label_shows_predicted_rpm_and_still_parses_duty`、原有手动基准/拖动/滑块范围。
-- 总计 **85** 个库单元测试通过（截至最后运行）；额外 Clippy/format/构建结果见 `docs/todo/008-精准采样与转速自校准.md`。
+- 总计 **85** 个库单元测试通过（截至最后运行）；额外 Clippy/format/构建与发布结果见 `docs/todo/completed/008-精准采样与转速自校准.md` 与 `build-release.md` 第8/9节。

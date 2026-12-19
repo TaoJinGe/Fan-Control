@@ -14,4 +14,4 @@
 - 真机验证环境：HASEE Computer N960SC（BIOS `1.07.02THZX`），Windows 10 Pro 19045，Intel i5-10400，NVIDIA RTX 2070。
 - 子主题文档：`docs/design/product/README.md` 与 `docs/design/technical/{README,hardware,safety,ui,system,fan-speed-calibration,update-installer,build-release}.md`。
 - 验证记录与未验证项：见 `docs/todo/006-剩余验证与授权事项.md` 与 `build-release.md`；v0.2.0 新界面未重新截图、真机降速未执行，详见 v0.2.0 发布记录与已归档的 `docs/todo/completed/007-高温手动控制与界面修复.md`。
-- 2026-12-19 v0.3.0 设计/验证：详见 `docs/design/technical/fan-speed-calibration.md` 与 `docs/todo/008-精准采样与转速自校准.md`（真机 CPU80%短测、稳态学习、恢复自动与自动模式截图；GUI 鼠标拖动/重置未自动化）。
+- 2026-12-19 v0.3.0 设计/验证：详见 `docs/design/technical/fan-speed-calibration.md` 与 `docs/todo/completed/008-精准采样与转速自校准.md`（真机 CPU80%短测、稳态学习、恢复自动与自动模式截图；GUI 鼠标拖动/重置未自动化）。

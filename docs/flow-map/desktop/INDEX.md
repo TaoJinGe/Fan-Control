@@ -12,8 +12,8 @@ API/服务端入口：不适用
 状态变化：显示0.5s刷新的温度（EC 1°C整数）与 RPM/占空比、实测占最高%、预计稳态 RPM/依据；圆弧仪表由占空比改为实测 RPM/最高基线；滑块框/预测行随本地拖动值即时变化但只有释放才发送 SetTargets；趋势仍1Hz开启时追加120点，关闭不绘制不读取历史；自动学习由 worker/UI_RPM_013完成
 关联功能：HW_TELEMETRY_003、UI_CURVE_002、UI_RPM_013、SAFE_TAKEOVER_002、SAFE_ADJUST_003
 风险等级：中（展示真实性与控制入口）
-验证方式：旧版亮/暗截图保留；新调试构建内部截图 `docs/images/dashboard-calibration-light.png`（真实87/90°C、5221/5487 RPM、基线5242/5496、实测99.8%/100.0%、EC1°C·0.5s、滑块框/预测行）；App 单测手动基准2、滑块范围、`slider_label_shows_predicted_rpm_and_still_parses_duty`；worker 单测历史开关/容量/1Hz；受控真机Engine程序完成80%写入/学习/恢复（见 UI_RPM_013）。**鼠标拖动中的界面未真机点击**。
-状态：已实现，自动模式新界面截图验证；手动拖动/鼠标点击未自动化（核心写入学习经真机程序验证）
+验证方式：旧版亮/暗截图保留；**v0.3.0 release构建**内部截图 `docs/images/dashboard-calibration-light.png`（87/91°C、5246/5515 RPM、基线5245/5523、实测最高占比100.0%/99.9%、EC1°C·0.5s、滑块框 `100%→≈5245/5523RPM`/预测行、页脚v0.3.0）；App 单测手动基准2、滑块范围、`slider_label_shows_predicted_rpm_and_still_parses_duty`；worker 单测历史开关/容量/1Hz；受控真机Engine程序完成80%写入/学习/恢复（见 UI_RPM_013）。**鼠标拖动中的界面未真机点击**。
+状态：已实现并随v0.3.0发布；自动模式新界面截图验证；手动拖动/鼠标点击未自动化（核心写入学习经真机程序验证）
 
 FLOW_ID：UI_CURVE_002
 功能名称：曲线编辑与保存/启用
@@ -148,7 +148,7 @@ API/服务端入口：不适用（仅厂商DCHU本地读取）
 关联功能：SYS_WORKER_011、UI_DASH_001、UI_SETTINGS_003、SAFE_TAKEOVER_002、SAFE_ADJUST_003、SAFE_RETURN_007
 风险等级：中（转速估算可信度、持久化；不改变安全写入门禁/下限/读回）
 验证方式：`fan_model` 5个单测（基线只增/预测依据/4秒稳定与复位/存储往返损坏回退/sanitize）、worker 3个、app 4个、safety/high_temp新增2个延迟读回测试；真机受控CPU80%短测：基线约5246，80%稳态锚点4344 RPM，实测4356→占最高约83.0%，预测80%→4344(Measured)/90%→4795(Interpolated)、恢复自动后probe两路100%约5234/5501RPM；新界面自动截图见 `dashboard-calibration-light.png`；**未测GPU降速、未做长期压力/误差统计、未鼠标交互**。
-状态：已实现；算法/持久化/延迟读回单测与一次受控真机80%学习验证通过；测量为单机短时样本，非厂商额定值/非误差保证。
+状态：已实现并随v0.3.0正式发布（提交5b692b1，Release id488925409）；算法/持久化/延迟读回单测与一次受控真机80%学习验证通过；测量为单机短时样本，非厂商额定值/非误差保证。
 
 FLOW_ID：UI_THEME_012
 功能名称：明暗主题切换与持久化（默认亮色/白天）

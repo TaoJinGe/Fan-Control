@@ -12,8 +12,8 @@ API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/rel
 状态变化：Idle→Checking→Available（有新正式版且展示 installer/checksums 信息）/UpToDate/NoRelease/Failed；仅 available 且 installable 时“安装更新”按钮可用；非正式、draft、prerelease、非法资产 URL 被拒绝/忽略
 关联功能：UPD_DOWNLOAD_002、UPD_INSTALL_003、UI_SETTINGS_003、INST_BUILD_004
 风险等级：中（更新源信任）
-验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（12 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 正式 Release `v0.1.0` 发布后，`dist/Fan-Control.exe --update-check` 实测返回最新正式版 `v0.1.0`、状态“已是最新正式版本”（`available=false`）；2026-12-19 `v0.2.0` 发布后，版本递增前保留的 `Fan-Control 0.1.0` 构建 `--update-check`（exit 0）实测：当前 `v0.1.0`、最新正式版 `v0.2.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.2.0.exe`（2,680,425 字节）+ `SHA256SUMS.txt`；官方 `Fan-Control.exe 0.2.0 --update-check`（exit 0）返回最新 `v0.2.0`、状态“已是最新正式版本”
-状态：已实现；真实 API 的 `NoRelease`、`UpToDate`（v0.1.0/v0.2.0）与 `Available`（v0.1.0→v0.2.0，CLI）均已验证；设置页 GUI 的 Available 点击交互未由代理执行（用户自行在应用内验证）
+验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（12 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 v0.1.0 发布后 `--update-check` 实测最新 v0.1.0 “已是最新正式版本”；2026-12-19 v0.2.0 发布后保留的 v0.1.0 构建 `--update-check`（exit 0）实测当前 v0.1.0、最新 v0.2.0、状态“发现新版本”、可自动安装 Setup-0.2.0（2,680,425字节）+ SHA256SUMS；官方 v0.2.0 返回“已是最新正式版本”。**v0.3.0 发布后**已安装 `Fan-Control 0.2.0 --update-check`（完整重定向，exit 0）实测：当前 v0.2.0、最新 v0.3.0、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.0.exe`（2,696,255字节）+ SHA256SUMS 并显示官方说明；官方下载的 `Fan-Control.exe 0.3.0 --update-check`（exit 0）返回最新 v0.3.0、“已是最新正式版本”
+状态：已实现；真实 API 的 `NoRelease`、`UpToDate`（v0.1.0/v0.2.0/v0.3.0）与 `Available`（v0.1.0→v0.2.0、v0.2.0→v0.3.0，CLI）均已验证；设置页 GUI 的 Available 点击交互未由代理执行（用户自行在应用内验证）
 
 FLOW_ID：UPD_DOWNLOAD_002
 功能名称：下载并校验更新安装包（进度/大小/SHA-256/来源/签名状态）
@@ -27,8 +27,8 @@ API/服务端入口：`GET` 同 Release 的 `SHA256SUMS.txt`（≤128KiB）与 `
 状态变化：Available→Downloading{received,total}（约每120ms/256KiB 进度）→Verifying→（Ok）触发 UPD_INSTALL_003 /（Err）Failed；进度条真实字节/百分比；缺校验条目/大小不符/哈希不符/非可信 URL/HTTP 错误/无效签名均失败且无残留
 关联功能：UPD_CHECK_001、UPD_INSTALL_003
 风险等级：高（下载执行链路的完整性/可信性）
-验证方式：本地 HTTP 夹具测试：成功下载进度/最终哈希/无 part、哈希不匹配、大小不匹配、缺校验条目、不可信前缀、启动前篡改拒绝；Authenticode 测试验证当前测试 EXE 返回 Unsigned/Valid 且不 panic。2026-12-18 真实 Release `v0.1.0` 下载验证（临时示例，未提交）：从 GitHub 下载安装包 2,681,210 字节到临时目录，SHA-256 与官方清单一致（`a16e5b2f…d214`），签名状态 Unsigned，记录进度事件并输出 `LIVE_UPDATE_VERIFY_OK`。2026-12-19 官方 `v0.2.0` Release 的 `Fan-Control.exe` 6,590,976 字节 / `Fan-Control-Setup-0.2.0.exe` 2,680,425 字节已下载复算，SHA-256（`755b31e8…b33f` / `f20bc29d…3712`）与 Release `SHA256SUMS.txt` 及 API digest 一致，均未签名
-状态：已实现；夹具/单测通过，真实 Release（v0.1.0/v0.2.0）的下载/校验已验证；设置页 GUI 点击下载的流程未由代理执行（用户自行在应用内验证）
+验证方式：本地 HTTP 夹具测试：成功下载进度/最终哈希/无 part、哈希不匹配、大小不匹配、缺校验条目、不可信前缀、启动前篡改拒绝；Authenticode 测试验证当前测试 EXE 返回 Unsigned/Valid 且不 panic。2026-12-18 真实 Release `v0.1.0` 下载验证（临时示例，未提交）：从 GitHub 下载安装包 2,681,210 字节，SHA-256 与官方清单一致（`a16e5b2f…d214`），签名状态 Unsigned，记录进度事件并输出 `LIVE_UPDATE_VERIFY_OK`。2026-12-19 官方 `v0.2.0` 发布资产已下载复算匹配（exe6,590,976字节/Setup2,680,425字节，未签名）。**v0.3.0** 官方发布资产已下载复算：`Fan-Control.exe` 6,645,248字节 SHA-256 `148614ea4080f3ddd49ad0e3bc1332f118f4bace8db6d67e936f8eec1bd1c1c5`；`Fan-Control-Setup-0.3.0.exe` 2,696,255字节 `43ad50fc8e53eaa6f42342a3079c5756d9abcaa0c9f084a5e08ea881faa5143b`，均与 `SHA256SUMS.txt` 及 API digest 一致，未签名；更新后的说明资产7,639字节 SHA-256 `866ee75e900dd066ab9c6300b87037d6d45d5f0af3e1d8faa3083b7ada858bc6` 与本地/Release body一致
+状态：已实现；夹具/单测通过，真实 Release（v0.1.0/v0.2.0/v0.3.0）下载/校验已验证；设置页 GUI 点击下载流程未由代理执行（用户自行在应用内验证）
 
 FLOW_ID：UPD_INSTALL_003
 功能名称：启动已校验的安装向导（再次校验 + UAC/ShellExecute）
