@@ -28,6 +28,23 @@ pub enum View {
     Settings,
 }
 
+/// 关闭实时趋势后首页应在默认窗口内完整显示，不创建纵向 ScrollArea（否则即使
+/// 内容只超出/贴边少量像素，也会出现右侧滚动条与轻微上下滚动）。仅当窗口被
+/// 缩到不足以容纳首屏卡片时才回退到可滚动布局。
+pub(super) const DASHBOARD_NO_TRENDS_MIN_HEIGHT: f32 = 650.0;
+
+pub(super) fn content_needs_scroll_area(
+    view: View,
+    show_trends: bool,
+    available_height: f32,
+) -> bool {
+    if view == View::Dashboard && !show_trends {
+        available_height < DASHBOARD_NO_TRENDS_MIN_HEIGHT
+    } else {
+        true
+    }
+}
+
 /// 安装器/卸载器请求安全退出的命名事件。设置事件后，即使主窗口隐藏在托盘，
 /// 后台监视线程也会唤醒 egui 并走与托盘退出相同的安全恢复流程。
 pub const EXIT_EVENT_NAME: &str = r"Local\Fan-Control.RequestExit";
@@ -899,13 +916,22 @@ impl eframe::App for App {
             )
             .show(ctx, |ui| {
                 self.warning_banner(ui);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.view {
-                        View::Dashboard => dashboard::show(self, ui, &snap),
-                        View::Curve => curve_view::show(self, ui, &snap),
-                        View::Settings => settings_page::show(self, ui, &snap),
-                    });
+                if content_needs_scroll_area(
+                    self.view,
+                    self.settings.show_trends,
+                    ui.available_height(),
+                ) {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match self.view {
+                            View::Dashboard => dashboard::show(self, ui, &snap),
+                            View::Curve => curve_view::show(self, ui, &snap),
+                            View::Settings => settings_page::show(self, ui, &snap),
+                        });
+                } else {
+                    // 关闭趋势的首页：无 ScrollArea、无右侧滚动条、无轻微上下滚动。
+                    dashboard::show(self, ui, &snap);
+                }
             });
 
         self.shutdown_modal(ctx);
@@ -1140,5 +1166,21 @@ mod tests {
             "egui 释放帧应报告 drag_stopped 且非 dragged（flags={flags:?}）"
         );
         assert!(commits >= 1, "释放后必须提交 SetTargets（flags={flags:?}）");
+    }
+
+    #[test]
+    fn dashboard_without_trends_has_no_scroll_area_when_first_screen_fits() {
+        // 默认窗口可用内容高度约665px：关闭实时趋势时首屏完整显示，不创建 ScrollArea。
+        assert!(!content_needs_scroll_area(View::Dashboard, false, 667.0));
+        assert!(!content_needs_scroll_area(View::Dashboard, false, 650.0));
+        // 窗口被缩小到不足以容纳卡片时才允许滚动，避免内容被裁掉。
+        assert!(content_needs_scroll_area(View::Dashboard, false, 649.0));
+        assert!(content_needs_scroll_area(View::Dashboard, false, 545.0));
+        // 开启实时趋势后首页（含两张图）始终可上下滚动。
+        assert!(content_needs_scroll_area(View::Dashboard, true, 667.0));
+        assert!(content_needs_scroll_area(View::Dashboard, true, 545.0));
+        // 设置/曲线页面不受首页趋势开关影响，始终可滚动。
+        assert!(content_needs_scroll_area(View::Settings, false, 667.0));
+        assert!(content_needs_scroll_area(View::Curve, false, 667.0));
     }
 }

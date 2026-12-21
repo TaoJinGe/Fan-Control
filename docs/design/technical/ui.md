@@ -5,7 +5,7 @@
 - `eframe 0.31.1` / `egui 0.31.1`，显式启用 `glow` 渲染与 `default_fonts`；`egui_plot 0.31.0` 用于趋势图与曲线预览。
 - `src/main.rs`：`NativeOptions` 窗口 1180×820（最小 1024×700）、`centered: true`、`Renderer::Glow`、`vsync: true`、窗口图标 `brand::window_icon()`（由 SVG 生成的 256px RGBA）。标题固定 `Fan-Control`（安装器/退出事件通过它找到窗口）。
 - 图标资源：`src/brand.rs` 嵌入唯一 `assets/logo.svg` 文本及由 `tools/icon-gen` 从该 SVG 生成的 `logo-32/64/256.rgba`、`logo-256.png`、`fan-control.ico`。主界面左上角用 64px 纹理、页脚用 32px、托盘用 32px RGBA、窗口图标用 256px RGBA、EXE/卸载器/快捷方式/安装程序图标用 ICO。**没有任何第二套图案源**；`icon-gen --check` 验证生成物与 SVG 当前内容一致。
-- 构建脚本 `build.rs` 用 `winresource` 将 ICO 与 ProductName/FileDescription/版本写入 EXE 资源（`0.3.1.0`）。
+- 构建脚本 `build.rs` 用 `winresource` 将 ICO 与 ProductName/FileDescription/版本写入 EXE 资源（`0.3.2.0`）。
 - 中文字体：从 `C:\Windows\Fonts` 依次尝试 `msyh.ttc/msyh.ttf/simhei.ttf/Deng.ttf/simsun.ttc`，找不到时回退 `segoeui.ttf` 与 egui 默认字体；字体数据不随仓库分发（读取失败时中文可能显示缺字）。
 
 ## 2. 视图与布局
@@ -13,8 +13,8 @@
 `src/app/mod.rs` 管理 `View::{Dashboard, Curve, Settings}`：
 
 - 顶部栏：Logo + “Fan-Control / 风扇控制 · 硬件监控” + 状态 pill（高温保护/硬件自动/手动控制/温度曲线/故障回退）+ 导航（监控/温度曲线/设置）+ “收起到托盘”按钮。
-- 底部状态栏：小号 Logo、`Fan-Control v0.3.1`、遥测状态点、适配器·机型、后台轮询/隐藏不重绘提示。
-- 中央：`ScrollArea`（自动收缩关闭）承载所选视图；`warning_banner` 显示启动时的设置/托盘警告；退出失败模态窗（`shutdown_modal`）置顶居中。
+- 底部状态栏：小号 Logo、`Fan-Control v0.3.2`、遥测状态点、适配器·机型、后台轮询/隐藏不重绘提示。
+- 中央：通常由 `ScrollArea::vertical().auto_shrink([false,false])` 承载所选视图；**v0.3.2 起**，当 `View::Dashboard && !settings.show_trends && ui.available_height() >= 650px` 时直接调用 `dashboard::show`，不创建 `ScrollArea`（无右侧滚动条、无轻微上下滚动）；开启实时趋势、窗口高度不足650px、设置或曲线页仍走原可滚动区域。`DASHBOARD_NO_TRENDS_MIN_HEIGHT=650.0`，默认1180×820内部窗口的中央可用高度约665px。`warning_banner` 在滚动区外或直接页面上方显示启动时的设置/托盘警告；退出失败模态窗（`shutdown_modal`）置顶居中。
 
 ### 仪表盘（`src/app/dashboard.rs` + `charts.rs`）
 
@@ -68,4 +68,4 @@
 
 - 使用应用内截图环境变量（仅开发测试）：`FAN_CONTROL_START_VIEW=dashboard|curve|settings`、`FAN_CONTROL_SCREENSHOT_PATH=<png>`、`FAN_CONTROL_SCREENSHOT_DELAY_MS`（可选 `KEEP_OPEN`）。`App::update` 到期发送 `ViewportCommand::Screenshot(UserData)`，在 `Event::Screenshot` 回调中把 `ColorImage` 编码为 PNG 保存；默认随后 `attempt_exit` 走安全退出（实测可退出并恢复自动）。不依赖前台窗口/屏幕捕获，避免干扰用户。
 - 已生成并检查：`docs/images/dashboard-light.png`、`dashboard-dark.png`、`curve-light.png`、`settings-light.png`、`settings-dark.png`（亮色默认与深色持久化加载均验证；中文/English 切换早期通过真实点击验证并保存 `language=en-US`，随后回切中文）。安装向导截图见 `update-installer.md`。
-- **2026-12-21 v0.3.1 构建内部截图**：`docs/images/dashboard-calibration-light.png`（v0.3.1 release 构建，隔离 `FAN_CONTROL_DATA_DIR` 并复制用户已学习的模型/设置副本，自动模式，0.5s采样，设备87/93°C，5246/5543 RPM；显示 EC 1°C·0.5s、**圆形仪表圆心 `5,246` / `5,543` 实时 RPM**、实测占最高99.8%/100.0%、基线5254/5539 RPM、滑块框 `100% → ≈5,254 RPM` / `≈5,539 RPM`、预测行、页脚v0.3.1）。这是实时 RPM 圆表的真机界面证据；**鼠标拖动的手动模式界面未截图/未由自动化真实鼠标点击**，由真实 egui 指针按下/移动/释放回归测试与既有真机 Engine 写入验证分别覆盖（见 `fan-speed-calibration.md`、`todo/009`）。旧 `dashboard-light.png` 等保留为历史截图；v0.3.0 的圆表百分比截图不再保留为当前截图。
+- **2026-12-21 v0.3.2 构建内部截图**：`docs/images/dashboard-calibration-light.png`（v0.3.2 release 构建，隔离复制用户真实设置与模型副本，`show_trends=false`，自动模式，0.5s采样，设备88/95°C，5259/5529 RPM；显示 EC 1°C·0.5s、圆心 `5,259` / `5,529` 实时 RPM、实测占最高100.0%/99.6%、基线5261/5549 RPM、滑块框 `100% → ≈5,261 RPM` / `≈5,549 RPM`、页脚v0.3.2；**右边缘无滚动条、首屏到页脚完整显示**）。同尺寸开启趋势的对照 `docs/images/dashboard-trends-on-light.png`（设备87/95°C，5259/5543 RPM，圆表/卡片同上，趋势图在其下方，策略仍可滚动）。v0.3.1 的鼠标拖动修复由真实 egui 指针按下/移动/释放回归测试与既有真机 Engine 写入验证覆盖（见 `fan-speed-calibration.md`、`todo/completed/009`）；静态截图未代替真实鼠标滚轮或窗口缩放验收。旧 `dashboard-light.png` 等保留为历史截图，v0.3.2 主截图已替代v0.3.1时的圆表截图。

@@ -2,9 +2,9 @@
 
 Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**的风扇控制与硬件温度监控软件。使用 Rust 与 egui/eframe + glow 原生绘制，不依赖 Electron、Tauri、Wails 或 WebView2。
 
-> 当前状态：**v0.3.1 已正式发布** — [GitHub Releases v0.3.1](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.1)（2026-12-21）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
+> 当前状态：**v0.3.2 已正式发布** — [GitHub Releases v0.3.2](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.2)（2026-12-21）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
 >
-> v0.3.1 修复：鼠标拖动滑块松开后现在一定提交目标（v0.3.0 的释放帧通常 `changed=false` 导致只预览不写硬件）；右侧圆形仪表由易误解的百分比改为**实时 RPM 转速表**（圆心当前实测 RPM、小字 `RPM · 实时`、弧按实测最高基线）。v0.3.0 的 0.5 秒可见刷新、最高 RPM 基线/稳态学习、预测及设置重置继续保留。详见 `docs/design/technical/fan-speed-calibration.md`、[v0.3.1 更新说明](docs/releases/v0.3.1/README.md)。
+> v0.3.2 修复：关闭“设置 → 仪表盘显示 → 实时趋势”后，默认窗口监控首屏直接完整显示，**不创建纵向滚动区、无右侧滚动条、不会轻微上下滚动**；重新开启实时趋势或把窗口缩到内容放不下时，仍可正常上下滚动。v0.3.1 的滑块释放提交、实时 RPM 转速表及 v0.3.0 的 0.5 秒刷新/自校准继续保留。详见 [v0.3.2 更新说明](docs/releases/v0.3.2/README.md)。
 
 ![Fan-Control 亮色主题（默认）监控界面](docs/images/dashboard-light.png)
 
@@ -25,7 +25,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 ## 界面截图
 
-> 以下旧表格截图为历史版本；v0.3.1 的实时 RPM 转速表、转速自校准、0.5s 采样与预计 RPM 界面见下方的 `docs/images/dashboard-calibration-light.png`。
+> 以下旧表格截图为历史版本；v0.3.2 的实时 RPM 转速表、转速自校准、0.5s 采样与预计 RPM 界面见下方的 `docs/images/dashboard-calibration-light.png`。
 
 | 亮色（默认） | 深色（设置中切换） |
 | --- | --- |
@@ -34,7 +34,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 更多截图：`docs/images/`（含深色设置页与安装向导语言/位置/完成页）。
 
-新功能真机截图（v0.3.1，隔离数据副本，自动模式）：`docs/images/dashboard-calibration-light.png` — 圆形仪表圆心为当前实测 RPM（`5,246`/`5,543`）及 `RPM · 实时`，弧按实测最高基线；EC 1°C/0.5s、实测占最高百分比与基线在下方文字行，滑块旁显示预计 RPM 与依据。
+新功能真机截图（v0.3.2，隔离数据副本，自动模式，关闭实时趋势）：`docs/images/dashboard-calibration-light.png` — 圆形仪表圆心为当前实测 RPM（`5,259`/`5,529`）及 `RPM · 实时`，弧按实测最高基线；EC 1°C/0.5s、实测占最高百分比与基线在下方文字行，滑块旁显示预计 RPM 与依据；**右侧无滚动条、首屏完整**。开启趋势的同尺寸首屏对照：`docs/images/dashboard-trends-on-light.png`（趋势图在其下方，可上下滚动查看）。
 
 ## 快速开始
 
@@ -61,13 +61,13 @@ Fan-Control.exe --version | --help
 要求：Windows 10/11 x64、Rust stable（MSVC 工具链）、NSIS 3.x（默认安装位置即可），以及 PowerShell 5.1+。
 
 ```powershell
-cargo test --locked          # 87 个单元测试：协议、门禁、状态机、延迟读回、转速自校准、手动基准、滑块释放提交、趋势采样、设置、更新校验
+cargo test --locked          # 88 个单元测试：协议、门禁、状态机、延迟读回、转速自校准、手动基准、滑块释放提交、首页滚动策略、趋势采样、设置、更新校验
 .\scripts\check.ps1          # 图标一致性 + fmt + clippy + 测试 + 敏感 token 模式扫描
 .\scripts\build.ps1          # 完整检查 + release 构建 + NSIS 安装包 + dist/SHA256SUMS.txt
 .\scripts\release.ps1        # 默认仅预检构建；发布需显式 -Publish 与独立授权
 ```
 
-`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.3.1.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.3.1.md`。
+`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.3.2.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.3.2.md`。
 `.github/workflows/ci.yml` 在 push/PR 上执行相同检查；`.github/workflows/release.yml` 仅在推送正式 SemVer 标签 `vX.Y.Z` 时构建并发布 GitHub Release（唯一官方发布渠道）。
 
 ### 更新与安装

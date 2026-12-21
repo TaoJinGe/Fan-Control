@@ -1,6 +1,6 @@
-# 精准采样与风扇转速自校准（v0.3.0 实现，v0.3.1 修复滑块提交与转速表）
+# 精准采样与风扇转速自校准（v0.3.0 实现，v0.3.1 修复滑块提交与转速表，v0.3.2 布局补丁）
 
-实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；用户实测反馈后，2026-12-21 经明确授权发布补丁 **v0.3.1**，修复滑块鼠标释放提交并改圆表为实时 RPM（见 `docs/todo/completed/009-修复手动滑块提交与转速表.md`）。
+实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；2026-12-21 经明确授权发布补丁 **v0.3.1**（滑块鼠标释放提交、实时 RPM 圆表）与 **v0.3.2**（关闭趋势时首页无滚动条/轻微滚动，开启趋势/小窗仍可滚动，见 `docs/todo/010-关闭实时趋势首页滚动条修复.md`）。
 
 ## 1. 硬件能力与限制（诚实边界）
 
@@ -44,7 +44,7 @@
 - 占空比滑块的数值框改为 `{duty}% → ≈{预计 RPM} RPM`（`custom_formatter`；`custom_parser` 仍解析 `%` 前数字，不改变目标值/安全下限语义）。无校准时只显示 `{duty}%`。
 - 滑块下方一行：`目标/占空比 x% → 预计 RPM · 最高占比%（依据：实测稳态点/插值估算/外推估算/粗估）`；未校准时提示建立基线。拖动中本地 `manual_targets` 预览即时更新此预测；**松开滑块（释放帧 `drag_stopped=true`）发送 `SetTargets` 实际写硬件**（v0.3.0 误放在 `changed` 内，鼠标释放通常 `changed=false`，导致只预览不写；v0.3.1 以 `slider_commit_due = drag_stopped || (changed && !dragged)` 修复，键盘/直接输入仍即时提交）。实际 RPM 可能几秒才接近。
 - 设置页“硬件与安全”显示校准状态与重置；安全边界说明保留。
-- 新截图：`docs/images/dashboard-calibration-light.png`（v0.3.1 release 构建，隔离数据目录使用用户模型副本，自动模式；设备87/93°C、实时圆表 `5,246`/`5,543` RPM、基线5254/5539、目标预测 `≈5,254`/`≈5,539 RPM`、页脚v0.3.1）。
+- 新截图：`docs/images/dashboard-calibration-light.png`（v0.3.2 release 构建，隔离用户设置/模型副本、`show_trends=false`，自动模式；88/95°C、实时圆表 `5,259`/`5,529` RPM、基线5261/5549、目标预测 `≈5,261`/`≈5,549 RPM`、页脚v0.3.2、**右侧无滚动条首屏完整**）；开启趋势的对照为 `docs/images/dashboard-trends-on-light.png`（趋势图在下方）。
 
 ## 4. 延迟读回与恢复自动（真机发现，安全修复）
 
@@ -59,7 +59,7 @@
 
 ## 5. 实测验证记录（2026-12-19，HASEE N960SC/i5-10400/RTX2070）
 
-1. **只读/新界面**：使用隔离 `FAN_CONTROL_DATA_DIR`，可见轮询 0.5s；运行数秒后 `fan_model.json` 学习到 CPU 基线约5242–5254、GPU约5496–5539（随采样波动）；**v0.3.1** release 构建的内部截图 `dashboard-calibration-light.png` 显示 87/93°C、5246/5543 RPM、圆表实时 RPM `5,246`/`5,543`、实际占最高99.8%/100.0%、基线5254/5539 RPM、滑块框 `100% → ≈5,254 RPM` 与 `…≈5,539 RPM`、来源 `EC · 1°C · 0.5s`、页脚 `Fan-Control v0.3.1`。自动模式只读学习，无降速。
+1. **只读/新界面**：使用隔离 `FAN_CONTROL_DATA_DIR`，可见轮询 0.5s；运行数秒后 `fan_model.json` 学习到 CPU 基线约5242–5261、GPU约5496–5549（随采样波动）；**v0.3.2** release 构建的内部截图 `dashboard-calibration-light.png`（关闭趋势）显示 88/95°C、5259/5529 RPM、圆表实时 RPM `5,259`/`5,529`、实际占最高100.0%/99.6%、基线5261/5549 RPM、滑块框 `100% → ≈5,261 RPM` 与 `…≈5,549 RPM`、来源 `EC · 1°C · 0.5s`、页脚 `Fan-Control v0.3.2`，右侧无滚动条/首屏完整；开启趋势对照 `dashboard-trends-on-light.png` 显示趋势图在首屏下方。自动模式只读学习，无降速。
 2. **受控降速/学习/恢复**（临时 `examples` 程序已删除）：CPU 80%、GPU 100%，稳态学习点 **CPU 80% → 4344 RPM**（模型保存），GPU 100% 基线更新为5526；预测：80%→4344（Measured）、85%→4570（Interpolated）、90%→4795（Interpolated）、95%→5021（Interpolated）、100%→5246（Measured）；示例转速占比：4356→83.0%、4792→91.3%、5234→99.7%。
 3. **恢复自动与安全收尾**：首次定位异步行为时用 `--write-test` 将 CPU 显式写回100%并0x69恢复，独立 `--probe` 验证两路100%；修复后受控 Engine 测试中 `return_auto` 观测 CPU raw 204→230→255、RPM约4330→4792→满转，最终两路100%；随后独立 `--probe` 复核 CPU100% raw255约5234 RPM、GPU100% raw255约5501 RPM；CPU温度约87–88°C、GPU90–91°C。未降GPU风扇；除80%短测外只做了100%/恢复；无长期压力测试。
 4. **GUI**：自动模式新界面内部截图已检查（v0.3.1 圆表显示实时 RPM）。用户 2026-12-20 实际鼠标测试 v0.3.0 发现拖动只预览不提交；v0.3.1 新增真实 egui `Context` 指针按下→移动→释放回归测试，确认释放帧 `drag_stopped=true` 且提交；**代理仍无系统输入 API，未由自动化真实鼠标拖动新版本**，由用户安装补丁后确认最终操作。2026-12-20 用户实际使用 v0.3.0 的 `fan_model.json` 已累计 CPU 30/97%、GPU 20/87/91/93/95/97% 等稳态锚点；v0.3.1 保留这些真实学习数据。真机低于100%写入另有 2026-12-19 CPU80%受控短测；未做多温度/多机精度误差统计或长期压力测试。
@@ -69,5 +69,5 @@
 - `fan_model.rs` 5 个单测：满占空比基线只增、锚点学习、插值/外推/粗估与依据、4秒稳态窗口/换挡/漂移/长间隔重置、模型原子存储/损坏回退/清理、sanitize。
 - `safety/tests/high_temp.rs` 新增 2 个单测：`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`；MockBackend 支持可配置延迟读回。
 - `worker` 单测：`visible_half_second_polling_keeps_trend_history_at_one_hz`；既有趋势开关/历史容量保持。
-- `app` 单测（v0.3.1 共6项）：`slider_label_shows_predicted_rpm_and_still_parses_duty`（更新千位分组）、`slider_release_commits_after_drag_even_when_changed_is_false`、`egui_slider_pointer_drag_reports_drag_stopped_on_release`（真实 egui 指针按下/移动/释放帧，验证释放帧 `changed=false, drag_stopped=true` 且触发提交）、原有手动基准/拖动/滑块范围。
-- 总计 **87** 个库单元测试通过（v0.3.1）；v0.3.0发布时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/completed/009-修复手动滑块提交与转速表.md`、`docs/todo/completed/008-精准采样与转速自校准.md` 与 `build-release.md` 第8/9/11节。
+- `app` 单测（v0.3.2 共7项）：`slider_label_shows_predicted_rpm_and_still_parses_duty`、`slider_release_commits_after_drag_even_when_changed_is_false`、`egui_slider_pointer_drag_reports_drag_stopped_on_release`、**v0.3.2新增** `dashboard_without_trends_has_no_scroll_area_when_first_screen_fits`（关闭趋势且高度≥650→无ScrollArea；开启趋势/低于阈值/设置曲线页→可滚动）、原有手动基准/拖动/滑块范围。
+- 总计 **88** 个库单元测试通过（v0.3.2）；v0.3.1发布时87项、v0.3.0时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/010-关闭实时趋势首页滚动条修复.md`、`completed/009`、`completed/008` 与 `build-release.md` 第8/9/11/12节。
