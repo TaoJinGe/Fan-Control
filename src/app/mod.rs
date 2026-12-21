@@ -1010,14 +1010,14 @@ mod tests {
         };
         assert_eq!(
             dashboard::format_slider_target(&model, 90),
-            "90% → ≈5000 RPM"
+            "90% → ≈5,000 RPM"
         );
         assert_eq!(
             dashboard::format_slider_target(&model, 95),
-            "95% → ≈5250 RPM"
+            "95% → ≈5,250 RPM"
         );
         assert_eq!(
-            dashboard::parse_slider_target("95% → ≈5250 RPM"),
+            dashboard::parse_slider_target("95% → ≈5,250 RPM"),
             Some(95.0)
         );
         assert_eq!(
@@ -1025,5 +1025,120 @@ mod tests {
             "80%"
         );
         assert_eq!(dashboard::parse_slider_target("invalid"), None);
+    }
+
+    #[test]
+    fn slider_release_commits_after_drag_even_when_changed_is_false() {
+        // 鼠标拖动中：仅本地预览，不能每个拖动帧都写硬件。
+        assert!(!dashboard::slider_commit_due(true, true, false));
+        // 释放帧：egui 的 drag_stopped=true，但通常 value 未变，changed=false；
+        // v0.3.0 把发送包在 changed 内，导致鼠标拖动永远不提交 SetTargets。
+        assert!(dashboard::slider_commit_due(false, false, true));
+        // 释放与最后一次值变化同帧。
+        assert!(dashboard::slider_commit_due(true, false, true));
+        // 键盘/直接输入：非拖动状态下的值变化立即提交。
+        assert!(dashboard::slider_commit_due(true, false, false));
+        // 空闲帧不应发送任何命令。
+        assert!(!dashboard::slider_commit_due(false, false, false));
+    }
+
+    #[test]
+    fn egui_slider_pointer_drag_reports_drag_stopped_on_release() {
+        use egui::{vec2, Event, PointerButton, Pos2, RawInput, Rect};
+
+        let ctx = egui::Context::default();
+        let mut value = 100u8;
+        let mut rect = Rect::NOTHING;
+        let mut flags = Vec::new();
+        let mut commits = 0usize;
+        fn frame(
+            ctx: &egui::Context,
+            value: &mut u8,
+            rect: &mut Rect,
+            flags: &mut Vec<(bool, bool, bool)>,
+            commits: &mut usize,
+            events: Vec<Event>,
+        ) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.add(
+                        egui::Slider::new(value, 80..=100)
+                            .integer()
+                            .show_value(false),
+                    );
+                    *rect = response.rect;
+                    let changed = response.changed();
+                    let dragged = response.dragged();
+                    let stopped = response.drag_stopped();
+                    flags.push((changed, dragged, stopped));
+                    if dashboard::slider_commit_due(changed, dragged, stopped) {
+                        *commits += 1;
+                    }
+                });
+            });
+        }
+        frame(
+            &ctx,
+            &mut value,
+            &mut rect,
+            &mut flags,
+            &mut commits,
+            Vec::new(),
+        );
+        let start = rect.center();
+        let target = egui::pos2(rect.left() + rect.width() * 0.35, rect.center().y);
+        frame(
+            &ctx,
+            &mut value,
+            &mut rect,
+            &mut flags,
+            &mut commits,
+            vec![
+                Event::PointerMoved(start),
+                Event::PointerButton {
+                    pos: start,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &ctx,
+            &mut value,
+            &mut rect,
+            &mut flags,
+            &mut commits,
+            vec![Event::PointerMoved(target)],
+        );
+        frame(
+            &ctx,
+            &mut value,
+            &mut rect,
+            &mut flags,
+            &mut commits,
+            vec![Event::PointerButton {
+                pos: target,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            value < 100,
+            "拖动应改变滑块值（flags={flags:?} rect={rect:?} target={target:?}）"
+        );
+        assert!(
+            flags
+                .iter()
+                .any(|&(_, dragged, stopped)| !dragged && stopped),
+            "egui 释放帧应报告 drag_stopped 且非 dragged（flags={flags:?}）"
+        );
+        assert!(commits >= 1, "释放后必须提交 SetTargets（flags={flags:?}）");
     }
 }

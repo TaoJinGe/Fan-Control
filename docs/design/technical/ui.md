@@ -5,7 +5,7 @@
 - `eframe 0.31.1` / `egui 0.31.1`，显式启用 `glow` 渲染与 `default_fonts`；`egui_plot 0.31.0` 用于趋势图与曲线预览。
 - `src/main.rs`：`NativeOptions` 窗口 1180×820（最小 1024×700）、`centered: true`、`Renderer::Glow`、`vsync: true`、窗口图标 `brand::window_icon()`（由 SVG 生成的 256px RGBA）。标题固定 `Fan-Control`（安装器/退出事件通过它找到窗口）。
 - 图标资源：`src/brand.rs` 嵌入唯一 `assets/logo.svg` 文本及由 `tools/icon-gen` 从该 SVG 生成的 `logo-32/64/256.rgba`、`logo-256.png`、`fan-control.ico`。主界面左上角用 64px 纹理、页脚用 32px、托盘用 32px RGBA、窗口图标用 256px RGBA、EXE/卸载器/快捷方式/安装程序图标用 ICO。**没有任何第二套图案源**；`icon-gen --check` 验证生成物与 SVG 当前内容一致。
-- 构建脚本 `build.rs` 用 `winresource` 将 ICO 与 ProductName/FileDescription/版本写入 EXE 资源（`0.3.0.0`）。
+- 构建脚本 `build.rs` 用 `winresource` 将 ICO 与 ProductName/FileDescription/版本写入 EXE 资源（`0.3.1.0`）。
 - 中文字体：从 `C:\Windows\Fonts` 依次尝试 `msyh.ttc/msyh.ttf/simhei.ttf/Deng.ttf/simsun.ttc`，找不到时回退 `segoeui.ttf` 与 egui 默认字体；字体数据不随仓库分发（读取失败时中文可能显示缺字）。
 
 ## 2. 视图与布局
@@ -13,7 +13,7 @@
 `src/app/mod.rs` 管理 `View::{Dashboard, Curve, Settings}`：
 
 - 顶部栏：Logo + “Fan-Control / 风扇控制 · 硬件监控” + 状态 pill（高温保护/硬件自动/手动控制/温度曲线/故障回退）+ 导航（监控/温度曲线/设置）+ “收起到托盘”按钮。
-- 底部状态栏：小号 Logo、`Fan-Control v0.3.0`、遥测状态点、适配器·机型、后台轮询/隐藏不重绘提示。
+- 底部状态栏：小号 Logo、`Fan-Control v0.3.1`、遥测状态点、适配器·机型、后台轮询/隐藏不重绘提示。
 - 中央：`ScrollArea`（自动收缩关闭）承载所选视图；`warning_banner` 显示启动时的设置/托盘警告；退出失败模态窗（`shutdown_modal`）置顶居中。
 
 ### 仪表盘（`src/app/dashboard.rs` + `charts.rs`）
@@ -22,9 +22,9 @@
 - 控制条：**仅两态模式按钮**（硬件自动 / 手动控制，选中态强调色填充）、“重试恢复固件自动”（仅 Fault 可恢复时）、右侧安全下限百分比；下方状态行显示 `action_error` → `last_error` → `notice`（错误红色）。温度曲线不再在控制条放同名按钮，统一从顶部导航“温度曲线”进入曲线页编辑/启用；Curve 生效时控制条以说明文字“当前：温度曲线（在顶部‘温度曲线’页调整）”提示。`Protect`（固件自动高温提示）下 `can_takeover` 为真，手动控制按钮可用。
 - 高温提示/Fault 警示条：`protection_latched` 或 `Fault` 时显示。高温条只作提示，文案说明 85°C 触发、≤80°C 解除、不阻止切换手动控制或温度曲线，仍受安全下限与读回校验约束；不再按 `full_blast_confirmed` 显示“两路已满转/尚未确认全部满转”，也不宣称手动锁定。Fault 条显示真实错误。
 - 温度卡片（2026-12-19 本地改动）：可见时 worker 0.5s 刷新，来源行标注 `EC · 1°C · 0.5s` 或 `通用 Windows 热区（0.5s）` / `NVIDIA NVML（只读 · 0.5s）`；仍显示整数 °C，不伪造小数精度。页脚写“可见时每 0.5 秒采样 · 隐藏时不重绘界面”。
-- 风扇卡片：按通道等宽 `ui.columns(2)`（每行最多 2 张）；显示通道号、CPU/GPU 风扇名、通道温度、270° 自绘圆弧仪表（**实测 RPM / 100% 实测最高基线**，一位小数 + 中心小字“实测/最高”，未校准显示 `-- 待校准`）、实测 RPM、EC 实际占空比、每路独立滑块/提示。大号 RPM 下方显示“实测占最高 x% · 基线 n RPM”，未校准时提示“最高转速基线待校准：手动设为 100% 并保持约 4 秒”。模型来自 `%APPDATA%\Fan-Control\fan_model.json` 的 `FanSpeedModel`（见 `fan-speed-calibration.md`）。
-- 仅 Manual 且 `can_adjust` 时滑块启用，范围 `floor..=100`，松开（`drag_stopped`）或键盘改变时发送 `SetTargets`；Auto 显示实际占空比并提示切换；Curve 显示曲线目标；Manual + `protection_latched` 时滑块仍启用并提示“高温提示不阻止手动调速”；Protect（固件自动）显示“点击手动控制可接管”提示，Fault 显示故障提示并禁用。
-  - **滑块数值框显示目标与预计 RPM**：`custom_formatter` 将当前值显示为 `{duty}% → ≈{预计 RPM} RPM`（无模型时只显示 `{duty}%`）；`custom_parser` 解析 `%` 前的整数，点击编辑/键盘调整仍只改变占空比目标。拖动时本地 `manual_targets` 更新，数值框与下方预测行即时反映新目标；实际 RPM 另由 worker 实测更新。
+- 风扇卡片：按通道等宽 `ui.columns(2)`（每行最多 2 张）；显示通道号、CPU/GPU 风扇名、通道温度、270° **实时 RPM 圆弧转速表**（中心当前实测 RPM 千位分组，如 `5,234`，小字 `RPM · 实时`；弧按实测 RPM/实测最高基线填充；未校准中心仍显示实时 RPM、空环与待校准提示，不在圆心显示百分比）、左侧独立数字 RPM、EC 实际占空比、每路独立滑块/提示。数字 RPM 下方显示“实测占最高 x% · 基线 n RPM”，未校准时提示“最高转速基线待校准：手动设为 100% 并保持约 4 秒”。模型来自 `%APPDATA%\Fan-Control\fan_model.json` 的 `FanSpeedModel`（见 `fan-speed-calibration.md`）。
+- 仅 Manual 且 `can_adjust` 时滑块启用，范围 `floor..=100`。**v0.3.1 修复**：`slider_commit_due(changed, dragged, drag_stopped)` 为 `drag_stopped || (changed && !dragged)`；鼠标拖动中只更新本地预览，**释放帧即使 `changed=false` 也因 `drag_stopped=true` 发送 `SetTargets`**（v0.3.0 把发送包在 `changed` 内导致鼠标拖动不写硬件）；键盘/直接输入非拖动变化仍即时发送，空闲帧不发送。Auto 显示实际占空比并提示切换；Curve 显示曲线目标；Manual + `protection_latched` 时滑块仍启用并提示“高温提示不阻止手动调速”；Protect（固件自动）显示“点击手动控制可接管”提示，Fault 显示故障提示并禁用。
+- **滑块数值框显示目标与预计 RPM**：`custom_formatter` 将当前值显示为 `{duty}% → ≈{预计 RPM} RPM`（整数千位分组，如 `≈5,250 RPM`；无模型时只显示 `{duty}%`）；`custom_parser` 解析 `%` 前的整数，点击编辑/键盘调整仍只改变占空比目标。拖动时本地 `manual_targets` 更新，数值框与下方预测行即时反映新目标；实际 RPM 另由 worker 实测更新。
   - **预测行**：`目标/占空比 x% → 预计 RPM · 最高占比%（依据：实测稳态点/插值估算/外推估算/粗估）`；无校准时提示需 100% 保持约4秒。预测是稳态估算，不表示立即达到；实际转速可能数秒渐变。
   - **滑块 100% 位置修复**：`slider_spec(floor, manual_enabled)` 在 `floor>=100` 时改用完整范围 `0..=100` 且禁用拖动，避免 egui `Slider` 在 `100..=100` 单点范围把手柄画在轨道中点；当前引擎高温提示下下限为 80%（≥75°C 档），范围 `80..=100`，100% 手柄位于最右端。仅 `floor<100` 且 Manual 可调时允许拖动，避免 100% 下限仅名义可调。
   - **手动目标基准重置**：`reconcile_manual_targets` 在非 Manual 阶段把 `manual_targets` 始终同步为当前实际占空比（按 `floor_percent` 钳制），首次进入 Manual 时再同步引擎确认的 `SafetySnapshot.targets`；Manual 期间不覆盖正在拖动的本地值。这样“手动→硬件自动→手动”从当前实际高速档（如 100%）起步，不恢复上一次调低的手动目标；重启仍不恢复手动目标。
@@ -68,4 +68,4 @@
 
 - 使用应用内截图环境变量（仅开发测试）：`FAN_CONTROL_START_VIEW=dashboard|curve|settings`、`FAN_CONTROL_SCREENSHOT_PATH=<png>`、`FAN_CONTROL_SCREENSHOT_DELAY_MS`（可选 `KEEP_OPEN`）。`App::update` 到期发送 `ViewportCommand::Screenshot(UserData)`，在 `Event::Screenshot` 回调中把 `ColorImage` 编码为 PNG 保存；默认随后 `attempt_exit` 走安全退出（实测可退出并恢复自动）。不依赖前台窗口/屏幕捕获，避免干扰用户。
 - 已生成并检查：`docs/images/dashboard-light.png`、`dashboard-dark.png`、`curve-light.png`、`settings-light.png`、`settings-dark.png`（亮色默认与深色持久化加载均验证；中文/English 切换早期通过真实点击验证并保存 `language=en-US`，随后回切中文）。安装向导截图见 `update-installer.md`。
-- **2026-12-19 v0.3.0 构建内部截图**：`docs/images/dashboard-calibration-light.png`（本地 release 构建 v0.3.0，隔离 `FAN_CONTROL_DATA_DIR`，自动模式，0.5s采样，设备87/91°C，5246/5515 RPM；显示 EC 1°C·0.5s、实测占最高100.0%/99.9%、基线5245/5523 RPM，以及 `100% → ≈5245 RPM` / `≈5523 RPM` 和预测行）。这是新功能真机界面证据；**手动模式拖动中的界面未截图/未鼠标点击**，受控真机 Engine 程序已验证80%写入/学习/恢复（见 `fan-speed-calibration.md`）。旧 `dashboard-light.png` 等保留为历史截图，不是当前UI；现 `docs/images/` 中其余仍是旧版界面。
+- **2026-12-21 v0.3.1 构建内部截图**：`docs/images/dashboard-calibration-light.png`（v0.3.1 release 构建，隔离 `FAN_CONTROL_DATA_DIR` 并复制用户已学习的模型/设置副本，自动模式，0.5s采样，设备87/93°C，5246/5543 RPM；显示 EC 1°C·0.5s、**圆形仪表圆心 `5,246` / `5,543` 实时 RPM**、实测占最高99.8%/100.0%、基线5254/5539 RPM、滑块框 `100% → ≈5,254 RPM` / `≈5,539 RPM`、预测行、页脚v0.3.1）。这是实时 RPM 圆表的真机界面证据；**鼠标拖动的手动模式界面未截图/未由自动化真实鼠标点击**，由真实 egui 指针按下/移动/释放回归测试与既有真机 Engine 写入验证分别覆盖（见 `fan-speed-calibration.md`、`todo/009`）。旧 `dashboard-light.png` 等保留为历史截图；v0.3.0 的圆表百分比截图不再保留为当前截图。

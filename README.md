@@ -2,9 +2,9 @@
 
 Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**的风扇控制与硬件温度监控软件。使用 Rust 与 egui/eframe + glow 原生绘制，不依赖 Electron、Tauri、Wails 或 WebView2。
 
-> 当前状态：**v0.3.0 已正式发布** — [GitHub Releases v0.3.0](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.0)（2026-12-19）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
+> 当前状态：**v0.3.1 已正式发布** — [GitHub Releases v0.3.1](https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.1)（2026-12-21）。CI、Release、测试与真机验证结果见 `docs/design/technical/build-release.md`。
 >
-> v0.3.0 更新：窗口可见时每 **0.5 秒**刷新遥测；新增每路**实测最高 RPM 基线**、实测转速占比、滑块旁**预计稳态 RPM**与依据显示、4 秒稳定窗口自学习，以及设置中的校准状态/重置；修复 EC 写入/恢复自动异步生效导致的即时读回误判。详细设计见 `docs/design/technical/fan-speed-calibration.md`。
+> v0.3.1 修复：鼠标拖动滑块松开后现在一定提交目标（v0.3.0 的释放帧通常 `changed=false` 导致只预览不写硬件）；右侧圆形仪表由易误解的百分比改为**实时 RPM 转速表**（圆心当前实测 RPM、小字 `RPM · 实时`、弧按实测最高基线）。v0.3.0 的 0.5 秒可见刷新、最高 RPM 基线/稳态学习、预测及设置重置继续保留。详见 `docs/design/technical/fan-speed-calibration.md`、[v0.3.1 更新说明](docs/releases/v0.3.1/README.md)。
 
 ![Fan-Control 亮色主题（默认）监控界面](docs/images/dashboard-light.png)
 
@@ -12,7 +12,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 - **硬件自动识别**：读取厂商、机型、BIOS、CPU/GPU 信息，自动识别 Clevo DCHU 适配器与可用风扇通道；未通过写入门禁的设备只读监控，绝不写入未知接口。
 - **实时监控**：可见时每0.5秒刷新 CPU / GPU 温度、每路风扇实际 RPM 与占空比、内存使用（EC温度原始分辨率1°C，不伪造小数）；趋势图仍每1秒采样。NVIDIA GPU 温度另经 NVML 只读读取，通用系统热区作为回退。
-- **独立手动调速**：每路风扇一个滑块；写入后轮询逐通道读回校验，低于安全下限的请求自动提升。**转速自校准**：以每路实测100%稳态最高RPM为基线，实时显示当前RPM占基线百分比；拖动滑块时显示预计稳态RPM及占最高百分比，并标明实测点/插值/外推/粗估依据；稳定运行4秒后自动学习新档位并保存到 `fan_model.json`（可在设置中重置）。
+- **独立手动调速**：每路风扇一个滑块；拖动中只预览，松开后提交目标并实际写入，随后轮询逐通道读回校验，低于安全下限的请求自动提升。**实时 RPM 转速表与自校准**：右侧圆形仪表圆心显示当前实测 RPM（千位分组，小字 `RPM · 实时`），弧按实测 RPM/实测最高基线；百分比在数字 RPM 下方以文字明确标注。拖动滑块时显示预计稳态 RPM及占最高百分比，并标明实测点/插值/外推/粗估依据；稳定运行4秒后自动学习新档位并保存到 `fan_model.json`（可在设置中重置）。
 - **自定义温度曲线**：按最高通道温度查询折线得到目标转速；节点可增删/编辑，结果受 40/60/80% 温度档安全下限约束；≥85°C 的高温提示不会阻止启用或更新曲线。
 - **实时趋势**：最近 120 秒温度与转速曲线（egui_plot），每 1 秒采样真实硬件读数；可在设置中关闭，关闭后不绘制图表，后台停止历史采样并释放已保存样本。
 - **安全保护**：≥85°C 高温提示锁存（≤80°C 解除，只提示、不阻止切换手动/曲线、不强制 100%）、40/60/80% 分段下限与 3°C 滞回、外部接管回退、连续 3 次读取失败回退、故障锁定、睡眠恢复、退出恢复固件自动并读回确认。手动/曲线仍逐次读回校验；高温下调低转速会降低散热能力，请自行评估风险。
@@ -25,7 +25,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 ## 界面截图
 
-> 以下旧表格截图为历史版本；v0.3.0 的转速自校准、0.5s 采样与预计 RPM 界面见下方的 `docs/images/dashboard-calibration-light.png`。
+> 以下旧表格截图为历史版本；v0.3.1 的实时 RPM 转速表、转速自校准、0.5s 采样与预计 RPM 界面见下方的 `docs/images/dashboard-calibration-light.png`。
 
 | 亮色（默认） | 深色（设置中切换） |
 | --- | --- |
@@ -34,7 +34,7 @@ Fan-Control 是一款面向通用 Windows 电脑的**轻量、美观、稳定**�
 
 更多截图：`docs/images/`（含深色设置页与安装向导语言/位置/完成页）。
 
-新功能真机截图（v0.3.0，隔离数据目录，自动模式）：`docs/images/dashboard-calibration-light.png` — EC 1°C/0.5s 刷新、实测转速占最高基线百分比、滑块旁预计 RPM 与依据行。
+新功能真机截图（v0.3.1，隔离数据副本，自动模式）：`docs/images/dashboard-calibration-light.png` — 圆形仪表圆心为当前实测 RPM（`5,246`/`5,543`）及 `RPM · 实时`，弧按实测最高基线；EC 1°C/0.5s、实测占最高百分比与基线在下方文字行，滑块旁显示预计 RPM 与依据。
 
 ## 快速开始
 
@@ -61,13 +61,13 @@ Fan-Control.exe --version | --help
 要求：Windows 10/11 x64、Rust stable（MSVC 工具链）、NSIS 3.x（默认安装位置即可），以及 PowerShell 5.1+。
 
 ```powershell
-cargo test --locked          # 85 个单元测试：协议、门禁、状态机、延迟读回、转速自校准、手动基准、趋势采样、设置、更新校验
+cargo test --locked          # 87 个单元测试：协议、门禁、状态机、延迟读回、转速自校准、手动基准、滑块释放提交、趋势采样、设置、更新校验
 .\scripts\check.ps1          # 图标一致性 + fmt + clippy + 测试 + 敏感 token 模式扫描
 .\scripts\build.ps1          # 完整检查 + release 构建 + NSIS 安装包 + dist/SHA256SUMS.txt
 .\scripts\release.ps1        # 默认仅预检构建；发布需显式 -Publish 与独立授权
 ```
 
-`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.3.0.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.3.0.md`。
+`scripts/build.ps1` 产物位于 `dist/`：`Fan-Control.exe`、`Fan-Control-Setup-0.3.1.exe`、`SHA256SUMS.txt`、`RELEASE_NOTES-v0.3.1.md`。
 `.github/workflows/ci.yml` 在 push/PR 上执行相同检查；`.github/workflows/release.yml` 仅在推送正式 SemVer 标签 `vX.Y.Z` 时构建并发布 GitHub Release（唯一官方发布渠道）。
 
 ### 更新与安装

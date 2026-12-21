@@ -2,7 +2,7 @@
 
 FLOW_ID：INST_INSTALL_001
 功能名称：NSIS 四步图形安装向导（语言→位置→安装→完成）
-入口：运行 `Fan-Control-Setup-0.3.0.exe`
+入口：运行 `Fan-Control-Setup-0.3.1.exe`
 触发点：`.onInit`（语言对话框/驱动枚举/默认路径）→ 自定义目录页 → Section Install → Finish 页
 客户端文件：`installer/Fan-Control.nsi`、`assets/generated/fan-control.ico`、`src/settings.rs`（Language 读取）、`src/app/theme.rs`/`i18n.rs`（首次启动语言）
 客户端函数或事件：`MUI_LANGDLL_DISPLAY`、`DirectoryPageCreate/Leave`、`DriveChanged`、`BrowsePath`、`CloseRunningApp`、`Section Install`、`MUI_FINISHPAGE_RUN`
@@ -53,9 +53,9 @@ FLOW_ID：INST_BUILD_004
 客户端函数或事件：`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --locked`、`cargo build --release --locked`、`makensis /DVERSION=<ver> installer/Fan-Control.nsi`、`Get-FileHash`、`gh release create`
 API/服务端入口：`https://api.github.com/repos/TaoJinGe/Fan-Control/releases`（仅 release.ps1 -Publish 或 tag 工作流）
 服务端核心文件：不适用
-数据影响：`target/release/Fan-Control.exe`→`dist/Fan-Control.exe`；`dist/Fan-Control-Setup-0.3.0.exe`；`dist/SHA256SUMS.txt`（exe+setup 哈希）；`dist/RELEASE_NOTES-v0.3.0.md`；tag/Release 仅在显式授权时创建
+数据影响：`target/release/Fan-Control.exe`→`dist/Fan-Control.exe`；`dist/Fan-Control-Setup-0.3.1.exe`；`dist/SHA256SUMS.txt`（exe+setup 哈希）；`dist/RELEASE_NOTES-v0.3.1.md`；tag/Release 仅在显式授权时创建
 状态变化：check 失败即停止→不打包；构建成功→sha256 清单；release.ps1 无 `-Publish` 仅预检不发布；`-Publish` 要求干净 main==origin/main、tag 不存在，成功后上传4资产并校验远程
 关联功能：UPD_CHECK_001、UPD_DOWNLOAD_002、INST_INSTALL_001
 风险等级：高（发布动作不可逆；工作流有 contents:write）
 验证方式：v0.1.0：`release.ps1 -Publish` 完成构建/打标签/推送但 REST 创建 Release 因 PS 5.1 JSON 编码失败，随后 tag 触发 `release.yml` 成功创建 Release；CI run `50215613065`、Release run `50215734920` 均 success。v0.2.0：提交 `75259ac` → CI run `50425829183` success，tag `v0.2.0` → Release run `50426683336` success，正式 Release `488684515`，76 tests。v0.3.0：版本递增至 0.3.0，本地 `scripts/build.ps1` 全量通过（**85 tests**、fmt、Clippy 0 警告、敏感扫描无命中、release 构建、makensis、SHA256SUMS）；提交 `5b692b1` 推 main，CI run `50465954504` success；annotated tag `v0.3.0`（tag object `b3b4d6f1`→commit `5b692b1`）→Release run `50466958257` success，正式 Release `488925409`（非draft/prerelease），上传4个官方Actions资产；下载官方 exe 6,645,248字节/Setup 2,696,255字节复算 SHA-256 与 `SHA256SUMS.txt`、API digest 一致（见 build-release.md 第9节）；`release.ps1` 修复版仍未重新执行 `-Publish`（采用 tag→release.yml 路径）
-状态：已实现；本地全量构建、CI/Release Actions 与正式发布 v0.1.0、v0.2.0、v0.3.0 均已验证；新版本标签由 CI 构建发布，无需重新运行 `release.ps1 -Publish`
+状态：已实现；本地全量构建、CI/Release Actions 与正式发布 v0.1.0、v0.2.0、v0.3.0、v0.3.1 均已验证；新版本标签由 CI 构建发布，无需重新运行 `release.ps1 -Publish`

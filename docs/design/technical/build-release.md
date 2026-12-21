@@ -74,9 +74,9 @@
 
 | 文件 | 行数 | 评估与处理 |
 | --- | ---: | --- |
-| `src/app/mod.rs` | 975 | **例外保留**：eframe 应用外壳需要同时持有 `App` 全部字段（worker、托盘信号、退出屏蔽、主题、更新 UI）；头部/底部/模态/退出事件监视与窗口生命周期同一所有权；含手动基准/滑块范围/预测格式解析 4 个 App 回归测试放在入口文件。拆出需大量跨模块访问与样板，收益低于风险。 |
-| `src/safety/engine.rs` | 813 | **例外保留**：单一 `Engine` 状态机的数据所有权、初始化、各阶段 refresh、写入/读回与恢复逻辑高度耦合；新增异步读回/恢复轮询（约46行）；仍由38个安全/曲线测试及全库85项测试覆盖。属“逻辑内聚性确需例外”。 |
-| `src/app/dashboard.rs` | 759 | **例外保留**：仪表盘各卡片、两态模式栏、警示条、圆弧仪表、滑块与预测格式共享 `App`/`RuntimeSnapshot` 布局上下文；本次增加约119行 RPM/预测显示；按页面职责保留单文件。 |
+| `src/app/mod.rs` | 1087 | **例外保留**：eframe 应用外壳需要同时持有 `App` 全部字段（worker、托盘信号、退出屏蔽、主题、更新 UI）；头部/底部/模态/退出事件监视与窗口生命周期同一所有权；含手动基准/滑块范围/预测格式/滑块提交/真实egui指针拖动释放 6 个 App 测试（2026-12-20 新增112行）。拆出需大量跨模块访问与样板，收益低于风险。 |
+| `src/safety/engine.rs` | 813 | **例外保留**：单一 `Engine` 状态机的数据所有权、初始化、各阶段 refresh、写入/读回与恢复逻辑高度耦合；新增异步读回/恢复轮询（约46行）；仍由38个安全/曲线测试及全库87项测试覆盖。属“逻辑内聚性确需例外”。 |
+| `src/app/dashboard.rs` | 773 | **例外保留**：仪表盘各卡片、两态模式栏、警示条、实时 RPM 圆弧表、滑块与预测格式共享 `App`/`RuntimeSnapshot` 布局上下文；本次 v0.3.0 增加 RPM/预测显示，2026-12-20修复增加 `slider_commit_due`、千位分组与实时 RPM 表；按页面职责保留单文件。 |
 | `src/app/settings_page.rs` | 719 | **例外保留**：设置页所有分区共享同一 `settings_message`/`update` 状态与保存调用；新增“仪表盘显示→实时趋势”、每路校准状态/路径/重置；拆分会把同一设置表单读写逻辑分离，增加漏同步风险。 |
 | `src/safety/actions.rs` | 562 | **例外保留**：所有用户动作/回退/重试/退出屏障共享 `write_all_and_verify` 与回退语义；已移除失效的 `fallback_after_release_failure`；集中保证安全契约一致。 |
 | `src/worker.rs` | 645 | **例外保留**（>500）：唯一控制线程的命令循环、快照、硬件监控、安全引擎所有权与退出协议高度绑定；本次新增模型加载/学习/保存/重置与历史1Hz节流约87行；按线程所有权保留单文件，避免跨模块泄露硬件/引擎状态。 |
@@ -138,3 +138,13 @@
 - 发布后通过 API 将 Release body 更新为与 `docs/releases/v0.3.0/README.md` 一致的含官方大小/哈希版本，并替换 `RELEASE_NOTES-v0.3.0.md` 资产（初始 tag 构建 7,302 字节 `010fb967…c60` → 最终 7,639 字节 `866ee75e…8bc6`）；下载更新后的说明资产复算哈希与本地一致；标签未移动，安装包/绿色exe/SHA256SUMS未改。Release API `body` 与本地文件换行归一后逐字一致。
 - **真实更新检查（CLI，GitHub 线上）**：已安装的 `D:\Program Files (x86)\Fan-Control\Fan-Control.exe`（0.2.0）执行 `--update-check`（完整重定向，exit 0）返回：当前 `v0.2.0`、最新正式版本 `v0.3.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.0.exe`（2,696,255 字节）+ `SHA256SUMS.txt`，并显示官方更新说明。官方下载的 `Fan-Control.exe 0.3.0 --version` 输出 `Fan-Control 0.3.0`（exit 0）；其 `--update-check`（exit 0）返回当前 `v0.3.0`、最新正式 `v0.3.0`、状态“已是最新正式版本”。
 - **仍未由代理执行**：应用内 GUI 的“检测更新→点击安装更新→下载进度→点击安装→UAC→NSIS向导→升级”鼠标点击链路由用户按提示自行验证；设置页重置校准按钮、鼠标拖动预测界面、GPU降速/长期误差统计亦未自动化。完成本发布不改变第8节真机验证边界与未签名声明。
+
+## 10. 2026-12-20/21 用户实测 v0.3.0 后的 v0.3.1 修复
+
+- 用户截图与反馈：手动控制下把 CPU 滑块拖到91%，数值框/预测行显示91%，但实际占空比仍100%、RPM约5234；右侧圆形表中心显示99.8%（实测占最高比例）被误认为无意义/不是转速。期望圆表是实时转速表，拖动能够真正改变风扇转速。
+- 根因：`dashboard.rs` 把“发送 `SetTargets`”放在 `if response.changed()` 内，并判断 `drag_stopped() || !dragged()`。鼠标拖动中 `changed=true, dragged=true` 只更新预览不发送；释放帧 `changed=false, drag_stopped=true` 整段不执行，目标从未发到 worker/Engine。键盘或直接输入才能发送。
+- 修复：`slider_commit_due(changed, dragged, drag_stopped) = drag_stopped || (changed && !dragged)`；拖动中仅更新本地预览，释放帧即使 `changed=false` 也提交 `Command::SetTargets(manual_targets)`；键盘/直接输入即时提交；空闲不发送。保持 Manual `can_adjust`、温度档下限、Engine 读回/回退不变。
+- 圆表：`draw_gauge` 中心改显示当前实测 RPM 千位分组（`5,234`，小字 `RPM · 实时`）；弧按实测 RPM/实测最高基线填充；未校准中心仍显示 RPM，不再在圆心显示百分比/`--`。数字 RPM 下方保留明确文字`实测占最高 x% · 基线 n RPM`。
+- 测试与本地构建：全库 **87 passed**（新增2：拖动/释放/键盘提交条件；真实 egui Context 指针按下→移动→释放，验证释放帧 `changed=false, dragged=false, drag_stopped=true` 且调用提交）。`cargo fmt --check`、Clippy `-D warnings`、`scripts/build.ps1` 全通过（fmt、图标一致性、敏感扫描、87 tests、release、NSIS、SHA256）。v0.3.1 本地候选（非官方附件）：`dist/Fan-Control.exe` 6,646,272字节 SHA-256 `9232ee5bbfc205cb395041985e7726e6d2188a63f7ea7d3f1dce665fd4d2dad6`；`dist/Fan-Control-Setup-0.3.1.exe` 2,695,908字节 `5d9d3bd34683f3bf52e4b872c7accbe5f22bceca318b4e53f15560f77bbedc92`；`--version` 输出 `Fan-Control 0.3.1`。
+- 截图与旧实例收尾：用户 2026-12-21 通过选择明确授权提交/发布 v0.3.1 并安全关闭旧实例复测。使用命名事件 `Local\Fan-Control.RequestExit` 请求运行中的官方 v0.3.0 退出并等待进程结束；退出后探针首次短暂读到 CPU raw230=90%（固件自动仍在恢复），随后读到两路100% raw255（CPU约5246RPM、GPU约5543RPM），确认恢复自动；未强杀。**保留用户真实 `fan_model.json`**（其中已有真实学习锚点 CPU30/97%、GPU20/87/91/93/95/97%，v0.3.1 schema不变全部保留）与全部设置。隔离复制模型/设置后以 v0.3.1本地 release 捕获 `docs/images/dashboard-calibration-light.png`（359,354字节）：87/93°C、圆表实时RPM `5,246`/`5,543`、基线5254/5539、实际占最高99.8%/100.0%、滑块框 `≈5,254/5,539 RPM`、页脚v0.3.1。
+- 边界：CUA 仍 `systemInput=false`，不能真实鼠标拖动新版本；修复由真实 egui 指针事件回归与既有真机 Engine 写入验证分别覆盖；最终鼠标操作效果由用户安装 v0.3.1 后确认。v0.3.0 官方内容不含此修复；v0.3.1 正式发布结果见第11节。

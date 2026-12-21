@@ -5,15 +5,15 @@ FLOW_ID：UI_DASH_001
 入口：主窗口默认“监控”页；托盘显示/切回监控
 触发点：`App::update`（可见时 200ms 读取快照请求重绘）→ `dashboard::show`；worker 可见0.5s刷新快照；`settings.show_trends` 为真时才调用 `charts::show`
 客户端文件：`src/app/dashboard.rs`、`src/app/charts.rs`、`src/app/mod.rs`、`src/worker.rs`
-客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`slider_spec`、`format_slider_target`、`parse_slider_target`、`basis_label`、`charts::show`、`reconcile_manual_targets`、`Command::SetTargets/Takeover/ReturnAuto`
+客户端函数或事件：`dashboard::show`、`hero_row`、`control_bar`、`fan_cards`、`fan_card`、`slider_spec`、`slider_commit_due`、`format_slider_target`、`parse_slider_target`、`format_rpm`、`draw_gauge`、`basis_label`、`charts::show`、`reconcile_manual_targets`、`Command::SetTargets/Takeover/ReturnAuto`
 API/服务端入口：不适用
 服务端核心文件：不适用
 数据影响：只读 `RuntimeSnapshot`（safety/channels/fan_model/history/memory/gpu）；滑块预览写内存 `App.manual_targets`（非 Manual 阶段重置为当前实际占空比并按 floor 钳制）；关闭趋势时 worker 不追加 history 并释放容量；不直接写硬件/模型文件
-状态变化：显示0.5s刷新的温度（EC 1°C整数）与 RPM/占空比、实测占最高%、预计稳态 RPM/依据；圆弧仪表由占空比改为实测 RPM/最高基线；滑块框/预测行随本地拖动值即时变化但只有释放才发送 SetTargets；趋势仍1Hz开启时追加120点，关闭不绘制不读取历史；自动学习由 worker/UI_RPM_013完成
+状态变化：显示0.5s刷新的温度（EC 1°C整数）与 RPM/占空比、实测占最高%、预计稳态 RPM/依据；圆形仪表为**实时 RPM 转速表**（中心当前 RPM、弧按最高基线，不再在圆心显示）；滑块框/预测行随本地拖动值即时变化，**2026-12-20本地修复后释放帧 drag_stopped=true（通常changed=false）也发送 SetTargets**，拖动中仅预览不写；趋势仍1Hz开启时追加120点，关闭不绘制不读取历史；自动学习由 worker/UI_RPM_013完成
 关联功能：HW_TELEMETRY_003、UI_CURVE_002、UI_RPM_013、SAFE_TAKEOVER_002、SAFE_ADJUST_003
 风险等级：中（展示真实性与控制入口）
-验证方式：旧版亮/暗截图保留；**v0.3.0 release构建**内部截图 `docs/images/dashboard-calibration-light.png`（87/91°C、5246/5515 RPM、基线5245/5523、实测最高占比100.0%/99.9%、EC1°C·0.5s、滑块框 `100%→≈5245/5523RPM`/预测行、页脚v0.3.0）；App 单测手动基准2、滑块范围、`slider_label_shows_predicted_rpm_and_still_parses_duty`；worker 单测历史开关/容量/1Hz；受控真机Engine程序完成80%写入/学习/恢复（见 UI_RPM_013）。**鼠标拖动中的界面未真机点击**。
-状态：已实现并随v0.3.0发布；自动模式新界面截图验证；手动拖动/鼠标点击未自动化（核心写入学习经真机程序验证）
+验证方式：旧版亮/暗截图保留；`docs/images/dashboard-calibration-light.png`已更新为v0.3.1 release构建（隔离数据副本自动模式：87/93°C、圆心实时RPM5,246/5,543、基线5254/5539、实际占最高99.8%/100.0%、滑块`≈5,254/5,539 RPM`、页脚v0.3.1、趋势图）；App 6单测（含真实egui指针按下/移动/释放帧确认`drag_stopped`提交），**鼠标拖动的新版本最终效果由用户安装后确认**；worker单测历史/1Hz；受控真机Engine程序完成80%写入/学习/恢复（见UI_RPM_013）。
+状态：v0.3.1发布（2026-12-21）；滑块释放提交与实时RPM转速表修复、87单测及新截图通过；真实鼠标新版本待用户验证。
 
 FLOW_ID：UI_CURVE_002
 功能名称：曲线编辑与保存/启用
@@ -140,15 +140,15 @@ FLOW_ID：UI_RPM_013
 入口：worker每次有效tick学习；仪表盘每路卡片显示/滑块预测；设置→硬件与安全校准状态与重置
 触发点：`WorkerLoop::tick` → `RpmStabilityTracker::observe` → `FanSpeedModel::learn_stable` → `FanModelStore::save`；`dashboard::fan_card` → `prediction_at`/`speed_percent`；`Command::ResetFanModel`
 客户端文件：`src/fan_model.rs`、`src/worker.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`
-客户端函数或事件：`RpmStabilityTracker::observe`、`FanSpeedModel::{learn_stable,sanitize}`、`ChannelFanModel::{prediction_at,speed_percent}`、`FanModelStore::{load,save,clear}`、`format_slider_target`、`parse_slider_target`、`basis_label`
+客户端函数或事件：`RpmStabilityTracker::observe`、`FanSpeedModel::{learn_stable,sanitize}`、`ChannelFanModel::{prediction_at,speed_percent}`、`FanModelStore::{load,save,clear}`、`format_slider_target`、`parse_slider_target`、`format_rpm`、`draw_gauge`、`slider_commit_due`、`basis_label`
 API/服务端入口：不适用（仅厂商DCHU本地读取）
 服务端核心文件：不适用
 数据影响：新增 `%APPDATA%\Fan-Control\fan_model.json`（schema1，内存快照`fan_model`）保存每路`max_rpm: Option<u32>`、`anchors: Vec<{duty_percent 1..=99,rpm}>`；不改 settings schema/注册表/网络；不新增硬件写命令
 状态变化：同占空比且RPM在容差内持续4秒→稳态平均；100%只增最高基线、其他档位写锚点；`prediction_at` 依已知点返回 Measured/Interpolated/Extrapolated/Proportional 或 None；未校准无百分比；`ResetFanModel` 清空并重学；模型损坏回退空且不覆盖原损坏文件
 关联功能：SYS_WORKER_011、UI_DASH_001、UI_SETTINGS_003、SAFE_TAKEOVER_002、SAFE_ADJUST_003、SAFE_RETURN_007
 风险等级：中（转速估算可信度、持久化；不改变安全写入门禁/下限/读回）
-验证方式：`fan_model` 5个单测（基线只增/预测依据/4秒稳定与复位/存储往返损坏回退/sanitize）、worker 3个、app 4个、safety/high_temp新增2个延迟读回测试；真机受控CPU80%短测：基线约5246，80%稳态锚点4344 RPM，实测4356→占最高约83.0%，预测80%→4344(Measured)/90%→4795(Interpolated)、恢复自动后probe两路100%约5234/5501RPM；新界面自动截图见 `dashboard-calibration-light.png`；**未测GPU降速、未做长期压力/误差统计、未鼠标交互**。
-状态：已实现并随v0.3.0正式发布（提交5b692b1，Release id488925409）；算法/持久化/延迟读回单测与一次受控真机80%学习验证通过；测量为单机短时样本，非厂商额定值/非误差保证。
+验证方式：`fan_model` 5个单测、worker 3个、app 6个（含滑块释放提交/真实egui指针拖动回归）、safety/high_temp 2个延迟读回测试；真机受控CPU80%短测基线约5246、80%稳态锚点4344 RPM、恢复自动后probe两路100%；用户v0.3.0实际使用已学习多档位（CPU30/97%、GPU20/87/91/93/95/97%）并保存；v0.3.1 release截图见`dashboard-calibration-light.png`（自动模式实时RPM圆表、基线5254/5539）；最终真实鼠标拖动效果由用户安装后确认；未做长期压力/多机误差统计。
+状态：v0.3.1发布（2026-12-21；v0.3.0提交5b692b1/Release488925409为前序）；算法/持久化/延迟读回单测与真机学习、新自动模式截图通过，非厂商额定值/非误差保证。
 
 FLOW_ID：UI_THEME_012
 功能名称：明暗主题切换与持久化（默认亮色/白天）

@@ -23,7 +23,21 @@ pub(super) fn slider_spec(floor: u8, manual_enabled: bool) -> (std::ops::RangeIn
 }
 
 fn format_rpm(rpm: u32) -> String {
-    rpm.to_string()
+    let digits = rpm.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    grouped
+}
+
+/// 滑块只有释放/非拖动变化才提交目标；拖动中的 `changed` 仅更新本地预览。
+/// 关键：鼠标释放帧通常 `changed == false` 但 `drag_stopped == true`，必须提交。
+pub(super) fn slider_commit_due(changed: bool, dragged: bool, drag_stopped: bool) -> bool {
+    drag_stopped || (changed && !dragged)
 }
 
 pub(super) fn format_slider_target(model: &ChannelFanModel, duty: u8) -> String {
@@ -531,6 +545,7 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                     ui.painter(),
                     rect,
                     actual_percent.map(|percent| percent / 100.0),
+                    channel.rpm,
                     color,
                     lang,
                 );
@@ -611,14 +626,17 @@ fn fan_card(app: &mut App, ui: &mut egui::Ui, snap: &RuntimeSnapshot, index: usi
                     .custom_parser(parse_slider_target)
                     .trailing_fill(true),
             );
-            if slider_editable && response.changed() {
+            let changed = response.changed();
+            let commit_due =
+                slider_commit_due(changed, response.dragged(), response.drag_stopped());
+            if slider_editable && changed {
                 if let Some(target) = app.manual_targets.get_mut(index) {
                     *target = value;
                 }
-                if response.drag_stopped() || !response.dragged() {
-                    let targets = app.manual_targets.clone();
-                    app.worker.send(Command::SetTargets(targets));
-                }
+            }
+            if slider_editable && commit_due {
+                let targets = app.manual_targets.clone();
+                app.worker.send(Command::SetTargets(targets));
             }
         });
 
@@ -738,6 +756,7 @@ fn draw_gauge(
     painter: &egui::Painter,
     rect: egui::Rect,
     fraction: Option<f32>,
+    rpm: u32,
     color: Color32,
     lang: crate::settings::Language,
 ) {
@@ -760,7 +779,7 @@ fn draw_gauge(
         bg,
         Stroke::new(7.0_f32, theme::border_soft()),
     ));
-    let (value_text, label_text) = if let Some(fraction) = fraction {
+    if let Some(fraction) = fraction {
         let fraction = fraction.clamp(0.0, 1.0);
         let filled = (fraction * steps as f32).round() as usize;
         if filled >= 1 {
@@ -769,18 +788,14 @@ fn draw_gauge(
                 .collect();
             painter.add(egui::Shape::line(pts, Stroke::new(7.0_f32, color)));
         }
-        (
-            format!("{:.1}%", fraction * 100.0),
-            t(lang, "实测/最高", "actual / max"),
-        )
-    } else {
-        ("--".to_string(), t(lang, "待校准", "not calibrated"))
-    };
+    }
+    let value_text = format_rpm(rpm);
+    let label_text = t(lang, "RPM · 实时", "RPM · live");
     painter.text(
         center + vec2(0.0, -3.0),
         Align2::CENTER_CENTER,
         value_text,
-        FontId::new(19.0, egui::FontFamily::Proportional),
+        FontId::new(18.0, egui::FontFamily::Proportional),
         theme::text(),
     );
     painter.text(
