@@ -14,13 +14,14 @@
   6. `verify_authenticode`（WinVerifyTrust，`WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL`）：`Valid` 放行；`Unsigned`（`TRUST_E_NOSIGNATURE/SUBJECT_FORM_UNKNOWN/PROVIDER_UNKNOWN`）放行并在 UI 如实标注；`Invalid(code)` 删除文件并返回 `Signature` 错误。
   7. 失败路径统一清理 `.part`；返回类型只有成功才包含 `VerifiedInstaller { path, file_name, version, tag, sha256, size, signature }`。
 - 启动 `update::install::launch_installer(&VerifiedInstaller)`：重新检查文件大小与 SHA-256 与校验时一致（防止下载后被替换），再用 `ShellExecuteW(None, "runas", path, ..., SW_SHOWNORMAL)` 弹出 NSIS 向导（触发 UAC；`<=32` 视为失败）。仅由设置页用户点击“安装更新”触发的线程在 `Downloaded(Ok)` 后调用；UI 状态 `InstallerLaunched{version, signature}` 显示安装包是否签名。**下载/校验失败绝不调用**。
-- 信任模型与限制：官方 GitHub Releases HTTPS + 同 Release 校验和 + 文件大小 + 无无效签名；未配置代码签名证书，v0.1.0、v0.2.0、v0.3.0 与 v0.3.1 构建均为未数字签名（`SignatureStatus::Unsigned`）。签名只表示 Authenticode 状态，不替代校验和来源。
+- 信任模型与限制：官方 GitHub Releases HTTPS + 同 Release 校验和 + 文件大小 + 无无效签名；未配置代码签名证书，v0.1.0、v0.2.0、v0.3.0、v0.3.1 与 v0.3.2 构建均为未数字签名（`SignatureStatus::Unsigned`）。签名只表示 Authenticode 状态，不替代校验和来源。
 - UI：`src/app/update_ui.rs`（见 `ui.md`）。2026-12-18 正式发布 `v0.1.0` 后用 `dist/Fan-Control.exe --update-check` 实测识别最新正式版 `v0.1.0`、状态“已是最新正式版本”（`available=false`）；随后用临时示例程序对真实 Release 执行 `download_and_verify`，成功下载并校验官方安装包（2,681,210 字节，SHA-256 `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`，`signature=Unsigned`，含进度事件，输出 `LIVE_UPDATE_VERIFY_OK`）。**2026-12-19 正式发布 `v0.2.0` 后**，用版本递增前保留的 `Fan-Control 0.1.0` 构建运行 `--update-check`（exit 0）实测：当前 `v0.1.0`、最新正式版 `v0.2.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.2.0.exe`（2,680,425 字节）+ `SHA256SUMS.txt`，并显示真实更新说明；官方下载的 `Fan-Control.exe 0.2.0 --update-check`（exit 0）返回“已是最新正式版本”。**2026-12-19 正式发布 `v0.3.0` 后**：已安装的 `Fan-Control 0.2.0 --update-check`（完整重定向，exit 0）返回当前 `v0.2.0`、最新正式版 `v0.3.0`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.0.exe`（2,696,255字节）+ `SHA256SUMS.txt` 并显示真实更新说明；官方下载的 `Fan-Control.exe 0.3.0 --update-check`（exit 0）返回当前/最新 `v0.3.0`、“已是最新正式版本”。**设置页 GUI 的“发现新版本→点击安装更新→下载进度→点击安装→UAC→NSIS 向导并升级”完整鼠标点击交互仍未由代理执行**（由用户自行在应用内验证）；下载/校验/失败/签名/启动前再校验由真实 Release 校验、`src/update/tests.rs` 的本地 HTTP 夹具与单元测试覆盖：
   - 成功下载：进度事件、最终字节数、SHA-256、文件落盘、无 `.part`、签名状态不得谎报 Valid；
   - 哈希不匹配、大小不匹配、缺安装包校验条目、非可信前缀 → 正确错误类型且无残留安装包/.part；
   - 发行 JSON：正式版本解析、非法 URL 资产被忽略、prerelease/draft/非正式 tag 被拒绝；
   - 启动前篡改文件 → `launch_installer` 在 ShellExecute 之前拒绝（`Checksum` 错误）。
 - **2026-12-21 正式发布 v0.3.1 后**：已安装官方 `Fan-Control 0.3.0 --update-check`（完整重定向，exit 0）返回当前 `v0.3.0`、最新正式版 `v0.3.1`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.1.exe`（2,696,780字节）+ `SHA256SUMS.txt` 并显示 v0.3.1 官方说明；官方下载的 `Fan-Control.exe 0.3.1 --update-check`（exit 0）返回当前/最新 `v0.3.1`、“已是最新正式版本”。应用内 GUI 点击安装→UAC→NSIS 升级仍由用户验证；代理关闭旧实例时确认固件自动两路100%。
+- **2026-12-21 正式发布 v0.3.2 后**：已安装官方 `Fan-Control 0.3.1 --update-check`（完整重定向，exit 0）返回当前 `v0.3.1`、最新正式版 `v0.3.2`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.2.exe`（2,697,213字节）+ `SHA256SUMS.txt` 并显示 v0.3.2 官方说明；官方下载的 `Fan-Control.exe 0.3.2 --update-check`（exit 0）返回当前/最新 `v0.3.2`、“已是最新正式版本”。应用内GUI点击更新安装及真实鼠标滚轮验收仍由用户确认。
 
 ## 2. NSIS 安装程序 `installer/Fan-Control.nsi`
 
@@ -47,13 +48,14 @@
 
 `MUI_UNPAGE_CONFIRM`（`MUI_UNCONFIRMPAGE_TEXT_TOP=$(UNINSTALL_CONFIRM)`）→ `MUI_UNPAGE_INSTFILES`；`un.onInit` 用 `MUI_UNGETLANGUAGE` 沿用已选安装语言。`Section "Uninstall"`：`un.CloseRunningApp` → 删除 `Fan-Control.exe`、`Uninstall.exe`、`RMDir "$INSTDIR"`（不递归删除非本程序文件）；`RMDir /r "$SMPROGRAMS\Fan-Control"`；删除桌面快捷方式；删除 `HKCU\...\Run\Fan-Control`；删除 `HKCU\Software\Fan-Control`、`HKLM\...\Uninstall\Fan-Control`、`HKLM\Software\Fan-Control`。**保留 `%APPDATA%\Fan-Control` 用户设置（含 settings.json 与曲线）**。
 
-## 3. 已验证记录（2026-12-18 v0.1.0 安装测试；2026-12-19 v0.2.0/v0.3.0；2026-12-21 v0.3.1 发布核验）
+## 3. 已验证记录（2026-12-18 v0.1.0 安装测试；2026-12-19 v0.2.0/v0.3.0；2026-12-21 v0.3.1/v0.3.2 发布核验）
 
 - 构建：`makensis` 3.13，输出 3 pages/2 language tables；release exe 6,592,512 字节；安装包 2,680,119 字节。
 - 正式 Release（Actions 构建）为 `Fan-Control-Setup-0.1.0.exe` 2,681,210 字节 / SHA-256 `a16e5b2fe997eb87ae9616adc04d225a0e1c6af33165f92efaf70c8c10e1d214`；本机 `dist/` 产物为 2,680,119 字节（独立构建，均未签名）。
 - v0.2.0 正式 Release（Actions 构建，run `50426683336`）：`Fan-Control-Setup-0.2.0.exe` 2,680,425 字节 / SHA-256 `f20bc29d2efd9b424600ba148a53760e1c5a1e80a4494d16c241587d7d493712`；`Fan-Control.exe` 6,590,976 字节 / SHA-256 `755b31e8c54560b521c176d3e58445adfb3661c8a8dad7f71c1bce2ab884b33f`。本地下载后复算与 Release `SHA256SUMS.txt` 及 API digest 一致；均未签名。v0.2.0 未重新进行 NSIS 安装/升级/卸载真机点击（安装器脚本自 v0.1.0 后未改动；以上 v0.1.0 安装/升级/卸载行为为最近一次真机实测）。
 - v0.3.0 正式 Release（Actions 构建，Release run `50466958257`，Release id `488925409`）：`Fan-Control-Setup-0.3.0.exe` 2,696,255 字节 / SHA-256 `43ad50fc8e53eaa6f42342a3079c5756d9abcaa0c9f084a5e08ea881faa5143b`；`Fan-Control.exe` 6,645,248 字节 / SHA-256 `148614ea4080f3ddd49ad0e3bc1332f118f4bace8db6d67e936f8eec1bd1c1c5`。下载后复算与 Release `SHA256SUMS.txt`、API digest 一致，均未签名。v0.3.0 未重新进行 NSIS 安装/升级/卸载真机点击（安装器脚本未改动；GUI 内更新流程由用户验证）。
 - v0.3.1 正式 Release（Actions构建，Release run `50728031231`，Release id `490707336`）：`Fan-Control-Setup-0.3.1.exe` 2,696,780字节 SHA-256 `1c544af366ee59fff0bf2dff910cc064f2538106ef370d677189e65a0fa3a347`；`Fan-Control.exe` 6,646,784字节 `2a250d032d81456e026f61e7b78ac4b5122777cce83250d1cee5717b9f611210`；发布后替换的 `RELEASE_NOTES-v0.3.1.md` 4,925字节 `841dd76028c6f56a1ec8ac8fdd9c491fd840bda0d874e3b8eb81a3e6717b13ad`。下载复算与 `SHA256SUMS.txt`/API digest一致，均未签名；GUI内更新安装点击由用户验证。
+- v0.3.2 正式 Release（Actions构建，Release run `50789522956`，Release id `491104687`）：`Fan-Control-Setup-0.3.2.exe` 2,697,213字节 `038bec3f3d66b16fe311de9f7928d9a56dc9f74c13789652869c2303743b6ade`；`Fan-Control.exe` 6,646,784字节 `3a680e837f38f1d8664894c59cf36b59f67cebd713d3bcad4a8bc87b63c244fe`；发布后替换的 `RELEASE_NOTES-v0.3.2.md` 4,734字节 `ac2797e61b78a3369bc0556bd6cb292a71d991271ba7969fc85b11e69b33e9d7`。下载复算与 `SHA256SUMS.txt`/API digest一致，均未签名；GUI内更新安装点击由用户验证。
 - 静默安装到临时目录（`/S /D=<临时目录>\Fan-Control`）：exit 0；`Fan-Control.exe`、`Uninstall.exe` 存在；`HKLM\Software\Fan-Control` InstallDir/Version、卸载项、`HKCU\Software\Fan-Control` Language/InstallerLanguage 正确；桌面与开始菜单快捷方式存在。
 - **运行中静默升级**（先启动已安装 exe，再运行 `/S` 无 `/D`）：安装器读取旧 InstallDir；2.1 秒完成；应用进程退出（收到退出事件并安全退出）；settings.json 哈希前后一致（保留设置）；安装后仍为原目录。
 - **运行中卸载**：先启动已安装 exe，再运行 `Uninstall.exe /S`：exit 0；应用进程退出；安装目录/桌面快捷方式/开始菜单目录/卸载注册表/HKLM/HKCU Fan-Control 键均删除；settings.json 仍存在。

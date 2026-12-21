@@ -168,3 +168,25 @@
 - 发布后通过 API 将 Release body 更新为与 `docs/releases/v0.3.1/README.md` 一致的最终大小/哈希版，并替换说明资产（初始 tag 构建 4,538 字节 `00d04b39…573e` → 最终 4,925 字节 `841dd760…13ad`）；标签未移动，安装包/绿色exe/SHA256SUMS未改。Release API `body` 与本地说明换行归一逐字一致。
 - **真实更新检查（CLI，GitHub 线上）**：已安装官方 `D:\Program Files (x86)\Fan-Control\Fan-Control.exe`（`--version` 输出 `Fan-Control 0.3.0`）执行 `--update-check`（完整重定向，exit 0）返回：当前 `v0.3.0`、最新正式版本 `v0.3.1`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.1.exe`（2,696,780 字节）+ `SHA256SUMS.txt` 并显示 v0.3.1 官方说明。官方下载的 `Fan-Control.exe 0.3.1 --version` 输出 `Fan-Control 0.3.1`（exit 0）；`--update-check`（exit 0）返回当前/最新 `v0.3.1`、状态“已是最新正式版本”。
 - **用户操作边界**：旧实例已通过命名退出事件安全退出并确认硬件恢复固件自动 100%；当前无运行中的 Fan-Control 进程。新界面为 v0.3.1自动模式截图；真实鼠标释放调速与 GUI 应用内更新安装点击由用户在安装后确认（代理 `systemInput=false` 未真实鼠标操作）。
+
+## 12. v0.3.2 首页滚动条修复正式发布与更新检查（2026-12-21）
+
+- 用户反馈：关闭“设置 → 仪表盘显示 → 实时趋势”后，v0.3.1 首页仍可轻微上下滚动且右侧有细滚动条，而首屏卡片已可完整显示；要求关闭趋势时无滚动条/无轻微滚动，开启趋势时才可滚动。代理定位为 `App::update` 对所有视图无条件创建 `ScrollArea::vertical`；用户通过选择明确授权“发布 v0.3.2 并复测截图”。
+- 修复：`src/app/mod.rs` 增加 `DASHBOARD_NO_TRENDS_MIN_HEIGHT=650.0` 与纯策略 `content_needs_scroll_area(view,show_trends,available_height)`。Dashboard 且关闭趋势且中央可用高度≥650px 时直接调用 `dashboard::show`，不创建 ScrollArea；开启趋势、低于阈值、Settings/Curve 保持原滚动。新增策略单测，全库 **88 passed**（v0.3.1为87）；fmt、Clippy `-D warnings`、图标/token检查、release/NSIS构建全部通过。
+- v0.3.2 本地候选（独立构建，非官方附件）：`dist/Fan-Control.exe` 6,646,272字节 SHA-256 `aca071aa9dca445e1358ce382f35ab4078edcf2fca53a48ec8272125100f5a96`；`dist/Fan-Control-Setup-0.3.2.exe` 2,696,364字节 `3cf2b1ced9f4a048ad424b5c628bea10681ce143d3c0192d9cfa6983c9b15409`；`--version` 输出 `Fan-Control 0.3.2`。
+- 界面复测（真机自动模式，隔离复制用户真实设置/模型且 `auto_start=false/silent_start=false`）：关闭趋势 `show_trends=false` 截图更新为 `docs/images/dashboard-calibration-light.png`（330,661字节）：88/95°C、圆表5,259/5,529RPM、基线5261/5549、页脚v0.3.2，**右边缘无滚动条、全部卡片与页脚完整显示，不存在上下滚动区域**。开启趋势 `show_trends=true` 捕获 `docs/images/dashboard-trends-on-light.png`（329,052字节）：同尺寸顶部卡片画面相同，趋势图在其下方，策略走原ScrollArea（可滚动）。静态截图未代替真实鼠标滚轮/窗口缩放；代理系统输入仍不可用，最终交互体验由用户确认。旧官方v0.3.1由命名退出事件安全关闭；真实用户 `settings.json`（含show_trends=false）与 `fan_model.json` 未修改，探针确认硬件自动两路100%。
+- **CI**：提交 `c9976418ddb714f85e590397bb2fc6d89808f632` `fix: Fan-Control v0.3.2 关闭实时趋势时首页无滚动条` 推 `origin/main`；run `50788078320`（push main，head `c997641`）success（88 tests、fmt、Clippy、Release/NSIS/artifact）。
+- **Release**：annotated tag `v0.3.2`（tag object `379df1c2572e52869f9aaf7e747929366ee76232` → commit `c9976418ddb714f85e590397bb2fc6d89808f632`）已推送；Release run `50789522956`（tag push）success，正式 Release id `491104687`，`published_at=2026-12-21T11:28:04Z`，非draft/非prerelease：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.2>。
+
+### v0.3.2 官方 Actions 资产（已下载复算）
+
+| 资产 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control-Setup-0.3.2.exe` | 2,697,213 | `038bec3f3d66b16fe311de9f7928d9a56dc9f74c13789652869c2303743b6ade` |
+| `Fan-Control.exe` | 6,646,784 | `3a680e837f38f1d8664894c59cf36b59f67cebd713d3bcad4a8bc87b63c244fe` |
+| `SHA256SUMS.txt` | 176 | `048e88a3df8591e010cc87057e7d18a3cff2bfbc9c8936f5664cce25f80513ec` |
+| `RELEASE_NOTES-v0.3.2.md`（发布后更新） | 4,734 | `ac2797e61b78a3369bc0556bd6cb292a71d991271ba7969fc85b11e69b33e9d7` |
+
+- 下载官方 exe/Setup 后复算 SHA-256，与 Release `SHA256SUMS.txt`、API digest一致；未签名。发布后通过 API 将 Release body 更新为与 `docs/releases/v0.3.2/README.md` 一致的大小/哈希最终版，并替换说明资产（初始 tag 构建 4,346字节 `add12a45…367b` → 最终 4,734字节 `ac2797e6…e9d7`）；标签未移动，安装包/绿色exe/SHA256SUMS未改。Release API `body` 与本地说明换行归一逐字一致。
+- **真实更新检查（CLI，GitHub线上）**：已安装官方 `Fan-Control 0.3.1 --update-check`（完整重定向，exit 0）返回当前 `v0.3.1`、最新正式版 `v0.3.2`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.2.exe`（2,697,213字节）+ `SHA256SUMS.txt` 并显示 v0.3.2 官方说明；官方下载的 `Fan-Control.exe 0.3.2 --version` 输出 `Fan-Control 0.3.2`（exit0），`--update-check`（exit0）返回当前/最新 `v0.3.2`、“已是最新正式版本”。
+- **用户操作边界**：应用内 GUI 点击安装→UAC→NSIS 升级、真实鼠标滚轮上下滚动开启趋势/缩放窗口边界，由用户在安装后体验确认；代理未执行这些真实鼠标交互。旧 v0.3.1 实例已安全退出，无运行中 Fan-Control 进程；真实设置与学习模型完整保留。

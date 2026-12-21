@@ -1,6 +1,6 @@
 # 精准采样与风扇转速自校准（v0.3.0 实现，v0.3.1 修复滑块提交与转速表，v0.3.2 布局补丁）
 
-实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；2026-12-21 经明确授权发布补丁 **v0.3.1**（滑块鼠标释放提交、实时 RPM 圆表）与 **v0.3.2**（关闭趋势时首页无滚动条/轻微滚动，开启趋势/小窗仍可滚动，见 `docs/todo/010-关闭实时趋势首页滚动条修复.md`）。
+实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；2026-12-21 经明确授权发布补丁 **v0.3.1**（滑块鼠标释放提交、实时 RPM 圆表）与 **v0.3.2**（关闭趋势时首页无滚动条/轻微滚动，开启趋势/小窗仍可滚动，见 `docs/todo/completed/010-关闭实时趋势首页滚动条修复.md`）。
 
 ## 1. 硬件能力与限制（诚实边界）
 
@@ -70,4 +70,4 @@
 - `safety/tests/high_temp.rs` 新增 2 个单测：`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`；MockBackend 支持可配置延迟读回。
 - `worker` 单测：`visible_half_second_polling_keeps_trend_history_at_one_hz`；既有趋势开关/历史容量保持。
 - `app` 单测（v0.3.2 共7项）：`slider_label_shows_predicted_rpm_and_still_parses_duty`、`slider_release_commits_after_drag_even_when_changed_is_false`、`egui_slider_pointer_drag_reports_drag_stopped_on_release`、**v0.3.2新增** `dashboard_without_trends_has_no_scroll_area_when_first_screen_fits`（关闭趋势且高度≥650→无ScrollArea；开启趋势/低于阈值/设置曲线页→可滚动）、原有手动基准/拖动/滑块范围。
-- 总计 **88** 个库单元测试通过（v0.3.2）；v0.3.1发布时87项、v0.3.0时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/010-关闭实时趋势首页滚动条修复.md`、`completed/009`、`completed/008` 与 `build-release.md` 第8/9/11/12节。
+- 总计 **88** 个库单元测试通过（v0.3.2）；v0.3.1发布时87项、v0.3.0时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/completed/010-关闭实时趋势首页滚动条修复.md`、`completed/009`、`completed/008` 与 `build-release.md` 第8/9/11/12节。

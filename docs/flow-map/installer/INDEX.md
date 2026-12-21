@@ -2,7 +2,7 @@
 
 FLOW_ID：INST_INSTALL_001
 功能名称：NSIS 四步图形安装向导（语言→位置→安装→完成）
-入口：运行 `Fan-Control-Setup-0.3.1.exe`
+入口：运行 `Fan-Control-Setup-0.3.2.exe`
 触发点：`.onInit`（语言对话框/驱动枚举/默认路径）→ 自定义目录页 → Section Install → Finish 页
 客户端文件：`installer/Fan-Control.nsi`、`assets/generated/fan-control.ico`、`src/settings.rs`（Language 读取）、`src/app/theme.rs`/`i18n.rs`（首次启动语言）
 客户端函数或事件：`MUI_LANGDLL_DISPLAY`、`DirectoryPageCreate/Leave`、`DriveChanged`、`BrowsePath`、`CloseRunningApp`、`Section Install`、`MUI_FINISHPAGE_RUN`
@@ -53,11 +53,13 @@ FLOW_ID：INST_BUILD_004
 客户端函数或事件：`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --locked`、`cargo build --release --locked`、`makensis /DVERSION=<ver> installer/Fan-Control.nsi`、`Get-FileHash`、`gh release create`
 API/服务端入口：`https://api.github.com/repos/TaoJinGe/Fan-Control/releases`（仅 release.ps1 -Publish 或 tag 工作流）
 服务端核心文件：不适用
-数据影响：`target/release/Fan-Control.exe`→`dist/Fan-Control.exe`；`dist/Fan-Control-Setup-0.3.1.exe`；`dist/SHA256SUMS.txt`（exe+setup 哈希）；`dist/RELEASE_NOTES-v0.3.1.md`；tag/Release 仅在显式授权时创建
+数据影响：`target/release/Fan-Control.exe`→`dist/Fan-Control.exe`；`dist/Fan-Control-Setup-0.3.2.exe`；`dist/SHA256SUMS.txt`（exe+setup 哈希）；`dist/RELEASE_NOTES-v0.3.2.md`；tag/Release 仅在显式授权时创建
 状态变化：check 失败即停止→不打包；构建成功→sha256 清单；release.ps1 无 `-Publish` 仅预检不发布；`-Publish` 要求干净 main==origin/main、tag 不存在，成功后上传4资产并校验远程
 关联功能：UPD_CHECK_001、UPD_DOWNLOAD_002、INST_INSTALL_001
 风险等级：高（发布动作不可逆；工作流有 contents:write）
 验证方式：v0.1.0：`release.ps1 -Publish` 完成构建/打标签/推送但 REST 创建 Release 因 PS 5.1 JSON 编码失败，随后 tag 触发 `release.yml` 成功创建 Release；CI run `50215613065`、Release run `50215734920` 均 success。v0.2.0：提交 `75259ac` → CI run `50425829183` success，tag `v0.2.0` → Release run `50426683336` success，正式 Release `488684515`，76 tests。v0.3.0：版本递增至 0.3.0，本地 `scripts/build.ps1` 全量通过（**85 tests**、fmt、Clippy 0 警告、敏感扫描无命中、release 构建、makensis、SHA256SUMS）；提交 `5b692b1` 推 main，CI run `50465954504` success；annotated tag `v0.3.0`（tag object `b3b4d6f1`→commit `5b692b1`）→Release run `50466958257` success，正式 Release `488925409`（非draft/prerelease），上传4个官方Actions资产；下载官方 exe 6,645,248字节/Setup 2,696,255字节复算 SHA-256 与 `SHA256SUMS.txt`、API digest 一致（见 build-release.md 第9节）；`release.ps1` 修复版仍未重新执行 `-Publish`（采用 tag→release.yml 路径）
-状态：已实现；本地全量构建、CI/Release Actions 与正式发布 v0.1.0、v0.2.0、v0.3.0、v0.3.1 均已验证；新版本标签由 CI 构建发布，无需重新运行 `release.ps1 -Publish`
+状态：已实现；本地全量构建、CI/Release Actions 与正式发布 v0.1.0、v0.2.0、v0.3.0、v0.3.1、v0.3.2 均已验证；新版本标签由 CI 构建发布，无需重新运行 `release.ps1 -Publish`
 
 v0.3.1 追加（2026-12-21）：用户实测 v0.3.0 后明确授权发布补丁并关闭旧实例复测。提交 `e75f14a` 推 main；CI run `50726792818` success（87 tests）；annotated tag `v0.3.1`（tag object `64657d66`→commit `e75f14a`）→Release run `50728031231` success，正式 Release `490707336`（非draft/prerelease），上传4资产；官方 exe 6,646,784字节/Setup 2,696,780字节复算与 `SHA256SUMS.txt`/API digest一致（Setup `1c544af3…a347`、exe `2a250d03…1210`），未签名；发布后替换说明资产4,925字节 `841dd760…13ad`，本地/Release body逐字一致，标签/安装包/exe/SUMS未移动或改动。已安装官方 v0.3.0 CLI 检测到 v0.3.1 Available（exit0，可自动安装 Setup 2,696,780字节+SUMS），官方 v0.3.1 CLI 返回 AlreadyLatest。代理未执行GUI内点击更新安装。
+
+v0.3.2 追加（2026-12-21）：用户实测 v0.3.1关闭趋势仍有滚动条后明确授权发布补丁/截图复测。提交 `c997641` 推main；CI run `50788078320` success（88 tests）；annotated tag `v0.3.2`（tag object `379df1c2`→commit `c997641`）→Release run `50789522956` success，正式Release `491104687`（非draft/prerelease），4资产；官方Setup 2,697,213字节 `038bec3f…b6ade`/exe 6,646,784字节 `3a680e83…c44fe`复算与 `SHA256SUMS.txt`/API digest一致，未签名；发布后替换说明资产4,734字节 `ac2797e6…e9d7`（初始4,346字节 `add12a45…367b`），body/本地一致，标签/安装包/exe/SUMS未改。旧官方v0.3.1 CLI检测到v0.3.2 Available（exit0，Setup2,697,213字节+SUMS），官方v0.3.2 CLI返回AlreadyLatest。代理未执行GUI内点击更新安装。

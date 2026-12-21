@@ -6,16 +6,18 @@ FLOW_ID：UPD_CHECK_001
 触发点：`UpdateUi::start_check` → 后台线程 `UpdateClient::default().check()` → `UpdateEvent::CheckDone` → `UpdateUi::poll`
 客户端文件：`src/app/update_ui.rs`、`src/app/settings_page.rs`、`src/update/mod.rs`、`src/cli.rs`
 客户端函数或事件：`UpdateClient::check`、`get_json_limited`、`parse_release`、`parse_stable_tag`、`validate_asset_url`、`show_release`
-API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.3.1，15s 超时、响应≤1MiB）
+API/服务端入口：`GET https://api.github.com/repos/TaoJinGe/Fan-Control/releases/latest`（Accept: GitHub JSON，User-Agent: Fan-Control/0.3.2，15s 超时、响应≤1MiB）
 服务端核心文件：不适用（GitHub 托管）
 数据影响：只读网络响应；内存 `last_outcome`/`UpdateState`（UpToDate/Available/NoRelease/Failed）；不写设置/文件/硬件
 状态变化：Idle→Checking→Available（有新正式版且展示 installer/checksums 信息）/UpToDate/NoRelease/Failed；仅 available 且 installable 时“安装更新”按钮可用；非正式、draft、prerelease、非法资产 URL 被拒绝/忽略
 关联功能：UPD_DOWNLOAD_002、UPD_INSTALL_003、UI_SETTINGS_003、INST_BUILD_004
 风险等级：中（更新源信任）
 验证方式：`parse_stable_tag`/`parse_release`/URL 白名单单测（12 个更新测试之一）；发布前真实 GUI 点击曾验证 GitHub 无 Release → `NoRelease`；2026-12-18 v0.1.0 发布后 `--update-check` 实测最新 v0.1.0 “已是最新正式版本”；2026-12-19 v0.2.0 发布后保留的 v0.1.0 构建 `--update-check`（exit 0）实测当前 v0.1.0、最新 v0.2.0、状态“发现新版本”、可自动安装 Setup-0.2.0（2,680,425字节）+ SHA256SUMS；官方 v0.2.0 返回“已是最新正式版本”。**v0.3.0 发布后**已安装 `Fan-Control 0.2.0 --update-check`（完整重定向，exit 0）实测：当前 v0.2.0、最新 v0.3.0、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.0.exe`（2,696,255字节）+ SHA256SUMS 并显示官方说明；官方下载的 `Fan-Control.exe 0.3.0 --update-check`（exit 0）返回最新 v0.3.0、“已是最新正式版本”
-状态：已实现；真实 API 的 `NoRelease`、`UpToDate`（v0.1.0/v0.2.0/v0.3.0/v0.3.1）与 `Available`（v0.1.0→v0.2.0、v0.2.0→v0.3.0、v0.3.0→v0.3.1，CLI）均已验证；设置页 GUI 的 Available 点击交互未由代理执行（用户自行在应用内验证）
+状态：已实现；真实 API 的 `NoRelease`、`UpToDate`（v0.1.0/v0.2.0/v0.3.0/v0.3.1/v0.3.2）与 `Available`（v0.1.0→v0.2.0、v0.2.0→v0.3.0、v0.3.0→v0.3.1、v0.3.1→v0.3.2，CLI）均已验证；设置页 GUI 的 Available 点击交互未由代理执行（用户自行在应用内验证）
 
 v0.3.1 追加（2026-12-21）：正式 Release id `490707336`。已安装官方 `Fan-Control 0.3.0 --update-check`（完整重定向，exit 0）实测：当前 `v0.3.0`、最新正式版 `v0.3.1`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.1.exe`（2,696,780字节）+ `SHA256SUMS.txt` 并显示官方 v0.3.1 说明；官方下载的 `Fan-Control.exe 0.3.1 --version` 输出 `Fan-Control 0.3.1`（exit0），`--update-check`（exit0）返回当前/最新 `v0.3.1`、“已是最新正式版本”。官方 Setup 2,696,780字节 `1c544af366ee59fff0bf2dff910cc064f2538106ef370d677189e65a0fa3a347`、exe 6,646,784字节 `2a250d032d81456e026f61e7b78ac4b5122777cce83250d1cee5717b9f611210` 已下载复算并与 `SHA256SUMS.txt`/API digest一致；发布后说明资产4,925字节 `841dd76028c6f56a1ec8ac8fdd9c491fd840bda0d874e3b8eb81a3e6717b13ad` 与本地/Release body一致；均未签名。
+
+v0.3.2 追加（2026-12-21）：正式 Release id `491104687`。已安装官方 `Fan-Control 0.3.1 --update-check`（完整重定向，exit0）实测：当前 `v0.3.1`、最新正式版 `v0.3.2`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.2.exe`（2,697,213字节）+ `SHA256SUMS.txt` 并显示官方 v0.3.2 说明；官方下载 `Fan-Control.exe 0.3.2 --version` 输出 `Fan-Control 0.3.2`（exit0），`--update-check`（exit0）返回当前/最新 `v0.3.2`、“已是最新正式版本”。官方 Setup 2,697,213字节 `038bec3f3d66b16fe311de9f7928d9a56dc9f74c13789652869c2303743b6ade`、exe 6,646,784字节 `3a680e837f38f1d8664894c59cf36b59f67cebd713d3bcad4a8bc87b63c244fe` 已下载复算并与 `SHA256SUMS.txt`/API digest一致；发布后说明资产4,734字节 `ac2797e61b78a3369bc0556bd6cb292a71d991271ba7969fc85b11e69b33e9d7` 与本地/Release body一致；均未签名。
 
 FLOW_ID：UPD_DOWNLOAD_002
 功能名称：下载并校验更新安装包（进度/大小/SHA-256/来源/签名状态）
