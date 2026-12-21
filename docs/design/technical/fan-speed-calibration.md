@@ -1,6 +1,6 @@
 # 精准采样与风扇转速自校准（v0.3.0 实现，v0.3.1 修复滑块提交与转速表）
 
-实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；用户实测反馈后，2026-12-21 经明确授权发布补丁 **v0.3.1**，修复滑块鼠标释放提交并改圆表为实时 RPM（见 `docs/todo/009-修复手动滑块提交与转速表.md`）。
+实现：`src/worker.rs`、`src/fan_model.rs`、`src/app/dashboard.rs`、`src/app/settings_page.rs`、`src/safety/engine.rs`；需求记录见 `docs/todo/completed/008-精准采样与转速自校准.md`。v0.3.0（2026-12-19）正式发布；用户实测反馈后，2026-12-21 经明确授权发布补丁 **v0.3.1**，修复滑块鼠标释放提交并改圆表为实时 RPM（见 `docs/todo/completed/009-修复手动滑块提交与转速表.md`）。
 
 ## 1. 硬件能力与限制（诚实边界）
 
@@ -70,4 +70,4 @@
 - `safety/tests/high_temp.rs` 新增 2 个单测：`takeover_waits_for_delayed_ec_duty_readback_without_rewriting`、`return_auto_waits_for_delayed_ec_release_and_observes_duty_change`；MockBackend 支持可配置延迟读回。
 - `worker` 单测：`visible_half_second_polling_keeps_trend_history_at_one_hz`；既有趋势开关/历史容量保持。
 - `app` 单测（v0.3.1 共6项）：`slider_label_shows_predicted_rpm_and_still_parses_duty`（更新千位分组）、`slider_release_commits_after_drag_even_when_changed_is_false`、`egui_slider_pointer_drag_reports_drag_stopped_on_release`（真实 egui 指针按下/移动/释放帧，验证释放帧 `changed=false, drag_stopped=true` 且触发提交）、原有手动基准/拖动/滑块范围。
-- 总计 **87** 个库单元测试通过（v0.3.1）；v0.3.0发布时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/009-修复手动滑块提交与转速表.md`、`docs/todo/completed/008-精准采样与转速自校准.md` 与 `build-release.md` 第8/9/11节。
+- 总计 **87** 个库单元测试通过（v0.3.1）；v0.3.0发布时85项。额外 Clippy/format/构建与发布结果见 `docs/todo/completed/009-修复手动滑块提交与转速表.md`、`docs/todo/completed/008-精准采样与转速自校准.md` 与 `build-release.md` 第8/9/11节。

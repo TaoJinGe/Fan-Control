@@ -148,3 +148,23 @@
 - 测试与本地构建：全库 **87 passed**（新增2：拖动/释放/键盘提交条件；真实 egui Context 指针按下→移动→释放，验证释放帧 `changed=false, dragged=false, drag_stopped=true` 且调用提交）。`cargo fmt --check`、Clippy `-D warnings`、`scripts/build.ps1` 全通过（fmt、图标一致性、敏感扫描、87 tests、release、NSIS、SHA256）。v0.3.1 本地候选（非官方附件）：`dist/Fan-Control.exe` 6,646,272字节 SHA-256 `9232ee5bbfc205cb395041985e7726e6d2188a63f7ea7d3f1dce665fd4d2dad6`；`dist/Fan-Control-Setup-0.3.1.exe` 2,695,908字节 `5d9d3bd34683f3bf52e4b872c7accbe5f22bceca318b4e53f15560f77bbedc92`；`--version` 输出 `Fan-Control 0.3.1`。
 - 截图与旧实例收尾：用户 2026-12-21 通过选择明确授权提交/发布 v0.3.1 并安全关闭旧实例复测。使用命名事件 `Local\Fan-Control.RequestExit` 请求运行中的官方 v0.3.0 退出并等待进程结束；退出后探针首次短暂读到 CPU raw230=90%（固件自动仍在恢复），随后读到两路100% raw255（CPU约5246RPM、GPU约5543RPM），确认恢复自动；未强杀。**保留用户真实 `fan_model.json`**（其中已有真实学习锚点 CPU30/97%、GPU20/87/91/93/95/97%，v0.3.1 schema不变全部保留）与全部设置。隔离复制模型/设置后以 v0.3.1本地 release 捕获 `docs/images/dashboard-calibration-light.png`（359,354字节）：87/93°C、圆表实时RPM `5,246`/`5,543`、基线5254/5539、实际占最高99.8%/100.0%、滑块框 `≈5,254/5,539 RPM`、页脚v0.3.1。
 - 边界：CUA 仍 `systemInput=false`，不能真实鼠标拖动新版本；修复由真实 egui 指针事件回归与既有真机 Engine 写入验证分别覆盖；最终鼠标操作效果由用户安装 v0.3.1 后确认。v0.3.0 官方内容不含此修复；v0.3.1 正式发布结果见第11节。
+
+## 11. v0.3.1 正式发布与更新检查（2026-12-21）
+
+- 用户实测反馈后，代理先完成本地修复与验证并询问补丁发布；用户通过选择明确授权“授权发布 v0.3.1 并复测”（包含提交/推送/CI/Release 与安全关闭旧实例、复测/截图）。按 SemVer 补丁将版本从 `0.3.0` 递增为 **`0.3.1`**，提交 `e75f14af7e9db396e8a5b1dc9a9e266e9b211cc2` `fix: Fan-Control v0.3.1 手动滑块释放提交与实时RPM转速表` 推送到 `origin/main`。
+- **CI**：run `50726792818`（push main，head `e75f14a`）success：图标一致性、fmt、Clippy `-D warnings`、87 tests、Release 构建/NSIS打包与 artifact 上传均成功。
+- **Release**：annotated tag `v0.3.1`（tag object `64657d666dcea0440415f934b72afe506799f5d5` → commit `e75f14af7e9db396e8a5b1dc9a9e266e9b211cc2`）已推送；Release run `50728031231`（tag push）success，由 `gh release create` 创建正式 Release id `490707336`，`published_at=2026-12-21T04:34:49Z`，非draft/非prerelease：<https://github.com/TaoJinGe/Fan-Control/releases/tag/v0.3.1>。
+
+### v0.3.1 官方 Actions 资产（已下载复算）
+
+| 资产 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `Fan-Control-Setup-0.3.1.exe` | 2,696,780 | `1c544af366ee59fff0bf2dff910cc064f2538106ef370d677189e65a0fa3a347` |
+| `Fan-Control.exe` | 6,646,784 | `2a250d032d81456e026f61e7b78ac4b5122777cce83250d1cee5717b9f611210` |
+| `SHA256SUMS.txt` | 176 | `63d76cebcb615d5dd379def08a2ef7f828d29715d96147f234a5d12239f522c9` |
+| `RELEASE_NOTES-v0.3.1.md`（发布后更新） | 4,925 | `841dd76028c6f56a1ec8ac8fdd9c491fd840bda0d874e3b8eb81a3e6717b13ad` |
+
+- 从官方 Release 下载 `Fan-Control.exe` 与 `Fan-Control-Setup-0.3.1.exe` 后复算 SHA-256，均与 Release `SHA256SUMS.txt` 及 API digest 一致；未数字签名。官方 v0.3.1 与本地候选独立构建，哈希不同但均有效（本地候选 exe6,646,272字节 `9232ee5b…dad6`、Setup2,695,908字节 `5d9d3bd3…dc92`）；以官方 Release 资产为准。
+- 发布后通过 API 将 Release body 更新为与 `docs/releases/v0.3.1/README.md` 一致的最终大小/哈希版，并替换说明资产（初始 tag 构建 4,538 字节 `00d04b39…573e` → 最终 4,925 字节 `841dd760…13ad`）；标签未移动，安装包/绿色exe/SHA256SUMS未改。Release API `body` 与本地说明换行归一逐字一致。
+- **真实更新检查（CLI，GitHub 线上）**：已安装官方 `D:\Program Files (x86)\Fan-Control\Fan-Control.exe`（`--version` 输出 `Fan-Control 0.3.0`）执行 `--update-check`（完整重定向，exit 0）返回：当前 `v0.3.0`、最新正式版本 `v0.3.1`、状态“发现新版本”、可自动安装 `Fan-Control-Setup-0.3.1.exe`（2,696,780 字节）+ `SHA256SUMS.txt` 并显示 v0.3.1 官方说明。官方下载的 `Fan-Control.exe 0.3.1 --version` 输出 `Fan-Control 0.3.1`（exit 0）；`--update-check`（exit 0）返回当前/最新 `v0.3.1`、状态“已是最新正式版本”。
+- **用户操作边界**：旧实例已通过命名退出事件安全退出并确认硬件恢复固件自动 100%；当前无运行中的 Fan-Control 进程。新界面为 v0.3.1自动模式截图；真实鼠标释放调速与 GUI 应用内更新安装点击由用户在安装后确认（代理 `systemInput=false` 未真实鼠标操作）。

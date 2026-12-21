@@ -63,7 +63,7 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 | `assets/logo.svg` | 唯一原创品牌 SVG 源；`assets/generated/*` 为派生资源（由 `icon-gen --check` 验证一致） |
 | `installer/Fan-Control.nsi` | NSIS 安装/卸载向导（UTF-8 BOM）；见 `update-installer.md` |
 | `scripts/{check,build,release}.ps1` | 检查、可重复构建打包、发布（默认仅预检） |
-| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0/v0.2.0 已成功；v0.3.0：CI run `50465954504`、Release run `50466958257`，均 success，见 `build-release.md` 第9节） |
+| `.github/workflows/{ci,release}.yml` | CI 检查/构建；标签触发的正式发布（v0.1.0/v0.2.0/v0.3.0 已成功；v0.3.1：CI run `50726792818`、Release run `50728031231`，均 success，见 `build-release.md` 第11节） |
 
 ## 4. 关键安全不变量
 
@@ -87,6 +87,6 @@ worker 线程（fan-control-worker，唯一硬件控制线程）
 
 ## 6. 验证策略摘要
 
-- **87 个 `cargo test --lib` 单元测试**（v0.3.1，2026-12-21；v0.3.0发布时85）：安全/曲线 38（状态机16 + 恢复12 + 高温/延迟读回6 + 曲线4）、fan_model 5（学习/预测/稳定窗口/持久化/sanitize）、更新校验/下载/签名状态 12、协议 8、设置 8、app 6（手动基准2 + 滑块范围1 + 预测格式1 + 滑块释放提交1 + egui指针拖动回归1）、worker 3（历史采样/释放/1Hz节流）、门禁 3、通用监控 1、Clevo 1、品牌 1、单实例 1。另有 `cargo fmt --check`、Clippy `-D warnings`、完整构建与 `scripts/check.ps1` 见 `docs/todo/009-修复手动滑块提交与转速表.md`。
+- **87 个 `cargo test --lib` 单元测试**（v0.3.1，2026-12-21；v0.3.0发布时85）：安全/曲线 38（状态机16 + 恢复12 + 高温/延迟读回6 + 曲线4）、fan_model 5（学习/预测/稳定窗口/持久化/sanitize）、更新校验/下载/签名状态 12、协议 8、设置 8、app 6（手动基准2 + 滑块范围1 + 预测格式1 + 滑块释放提交1 + egui指针拖动回归1）、worker 3（历史采样/释放/1Hz节流）、门禁 3、通用监控 1、Clevo 1、品牌 1、单实例 1。另有 `cargo fmt --check`、Clippy `-D warnings`、完整构建与 `scripts/check.ps1` 见 `docs/todo/completed/009-修复手动滑块提交与转速表.md`。
 - 旧版 v0.1.0/0.2.0 真机已验证：只读 `--probe`、100% 写入并读回 + 0x69 恢复自动 `--write-test`；GUI 截图、自启动/静默/语言/检测更新、托盘左键/收起/事件退出、安装/升级/卸载。**v0.3.0（2026-12-19 正式发布）**已用受控真机程序验证 CPU 80%短时写入/稳态学习/恢复自动并截图自动模式新界面（85项单测）；鼠标拖动、设置重置未自动化，未做GPU降速/长期误差统计，详见 `fan-speed-calibration.md`。
-- v0.1.0、v0.2.0 已由 GitHub Actions 构建发布并完成真实更新检测/下载核验（`LIVE_UPDATE_VERIFY_OK`）；**v0.3.0 已正式发布（2026-12-19）**，v0.2.0 检测到 v0.3.0 的验证、CI/Release run 与官方资产哈希见 `build-release.md` 第8节。
+- v0.1.0、v0.2.0、v0.3.0 已由 GitHub Actions 构建发布并完成真实更新检测/下载核验（`LIVE_UPDATE_VERIFY_OK`）；**v0.3.1 已正式发布（2026-12-21）**，已安装官方 v0.3.0 检测到 v0.3.1 的可自动安装验证、CI/Release run 与官方资产哈希见 `build-release.md` 第11节。
